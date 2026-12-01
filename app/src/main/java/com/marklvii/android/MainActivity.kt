@@ -39,6 +39,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.StopCircle
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -326,12 +336,20 @@ private fun MarkLVIIApp(
                 Text(voiceState, color = GREEN, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
             }
             Spacer(Modifier.height(5.dp))
-            Card(colors = CardDefaults.cardColors(containerColor = PANEL), shape = RoundedCornerShape(7.dp)) {
-                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 220.dp).padding(10.dp), reverseLayout = false) {
-                    items(messages.takeLast(30)) { line ->
-                        Text("${line.who}: ${line.text}", color = if (line.who == "JARVIS") GREEN else if (line.who == "USER") CYAN2 else MUTED,
-                            fontSize = 11.sp, lineHeight = 16.sp, fontFamily = FontFamily.Monospace,
-                            modifier = Modifier.padding(vertical = 3.dp))
+            Card(colors = CardDefaults.cardColors(containerColor = PANEL), shape = RoundedCornerShape(16.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF153B4C))) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    messages.takeLast(12).forEach { line ->
+                        val isError = line.who == "SYSTEM" && (line.text.contains("failed", true) || line.text.contains("unavailable", true) || line.text.contains("HTTP", true))
+                        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (isError) Icon(Icons.Outlined.ErrorOutline, contentDescription = "Error", tint = ORANGE, modifier = Modifier.size(16.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(line.who, color = when (line.who) { "JARVIS" -> GREEN; "USER" -> CYAN2; else -> if (isError) ORANGE else MUTED },
+                                    fontSize = 9.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold)
+                                Text(line.text, color = if (isError) Color(0xFFFFB18E) else if (line.who == "USER") CYAN2 else Color(0xFFB6D0D9),
+                                    fontSize = 13.sp, lineHeight = 19.sp)
+                            }
+                        }
                     }
                 }
             }
@@ -437,21 +455,23 @@ private fun MarkLVIIApp(
 private fun Header(onSettings: () -> Unit, onTheme: () -> Unit, onUpdate: () -> Unit, onApps: () -> Unit, voiceState: String, darkMode: Boolean) {
     Row(Modifier.fillMaxWidth().background(Color(0xFF03131E)).padding(horizontal = 12.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Text("◇", color = CYAN, fontSize = 24.sp)
-        Spacer(Modifier.width(8.dp))
+        Icon(Icons.Outlined.Bolt, contentDescription = "MARK LVII", tint = CYAN, modifier = Modifier.size(27.dp))
+        Spacer(Modifier.width(9.dp))
         Column(Modifier.weight(1f)) {
-            Text("J.A.R.V.I.S", color = Color(0xFFD9F8FF), fontSize = 17.sp, letterSpacing = 3.sp)
-            Text("MARK LVII  /  PERSONAL AI SYSTEM", color = MUTED, fontSize = 7.sp, letterSpacing = 1.sp)
+            Text("J.A.R.V.I.S", color = Color(0xFFE7F8FC), fontSize = 18.sp, letterSpacing = 2.6.sp, fontWeight = FontWeight.Medium)
+            Text("MARK LVII  /  PERSONAL AI", color = MUTED, fontSize = 8.sp, letterSpacing = 1.15.sp)
         }
-        Text("● ${if (voiceState.startsWith("ERROR")) "ERROR" else "ONLINE"}", color = GREEN, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
-        Spacer(Modifier.width(12.dp))
-        Text(if (darkMode) "☀" else "☾", color = CYAN2, fontSize = 17.sp, modifier = Modifier.clickable { onTheme() })
-        Spacer(Modifier.width(8.dp))
-        Text("↻", color = CYAN2, fontSize = 19.sp, modifier = Modifier.clickable { onUpdate() })
-        Spacer(Modifier.width(8.dp))
-        Text("⚙", color = CYAN2, fontSize = 19.sp, modifier = Modifier.clickable { onSettings() })
-        Spacer(Modifier.width(12.dp))
-        Text("☷", color = CYAN2, fontSize = 19.sp, modifier = Modifier.clickable { onApps() })
+        val statusLabel = when {
+            voiceState.startsWith("ERROR") -> "ISSUE"
+            voiceState == "LISTENING" -> "LISTENING"
+            voiceState == "PROCESSING" || voiceState == "SPEAKING" -> "ACTIVE"
+            else -> "READY"
+        }
+        Text("● $statusLabel", color = if (voiceState.startsWith("ERROR")) ORANGE else GREEN, fontSize = 8.sp, fontFamily = FontFamily.Monospace)
+        IconButton(onClick = onTheme) { Icon(if (darkMode) Icons.Outlined.LightMode else Icons.Outlined.DarkMode, contentDescription = "Toggle theme", tint = CYAN2) }
+        IconButton(onClick = onUpdate) { Icon(Icons.Outlined.Refresh, contentDescription = "Check updates", tint = CYAN2) }
+        IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, contentDescription = "Settings", tint = CYAN2) }
+        IconButton(onClick = onApps) { Icon(Icons.Outlined.Apps, contentDescription = "Applications", tint = CYAN2) }
     }
 }
 
@@ -466,11 +486,15 @@ private fun MetricCard(label: String, value: String, modifier: Modifier = Modifi
 
 @Composable
 private fun HudButton(label: String, modifier: Modifier = Modifier, active: Boolean = false, danger: Boolean = false, onClick: () -> Unit) {
-    val color = if (danger) Color(0xFFFF5478) else CYAN
-    Box(modifier.clip(RoundedCornerShape(5.dp)).background(if (active) Color(0xFF063A46) else PANEL)
-        .border(1.dp, if (active) GREEN else color.copy(alpha = .55f), RoundedCornerShape(5.dp))
-        .clickable { onClick() }.padding(vertical = 13.dp), contentAlignment = Alignment.Center) {
-        Text(label, color = if (active) GREEN else color, fontSize = 10.sp, letterSpacing = 1.sp, fontFamily = FontFamily.Monospace)
+    val color = if (danger) Color(0xFFFF6688) else CYAN
+    Row(modifier.clip(RoundedCornerShape(12.dp)).background(if (active) Color(0xFF073541) else PANEL)
+        .border(1.dp, if (active) GREEN else color.copy(alpha = .55f), RoundedCornerShape(12.dp))
+        .clickable { onClick() }.padding(horizontal = 12.dp, vertical = 15.dp),
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        Icon(if (danger) Icons.Outlined.StopCircle else Icons.Outlined.Mic,
+            contentDescription = label, tint = if (active) GREEN else color, modifier = Modifier.size(17.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(label, color = if (active) GREEN else color, fontSize = 10.sp, letterSpacing = .8.sp, fontFamily = FontFamily.Monospace)
     }
 }
 
@@ -510,8 +534,9 @@ private fun ArcReactor(modifier: Modifier, active: Boolean) {
                 }
             }
         }
-        drawCircle(Color(0xFF0A1B28), r * .68f, Offset(cx, cy), style = Stroke(r * .075f))
-        drawCircle(Color(0xFF8CF5FF), r * .62f, Offset(cx, cy), style = Stroke(r * .018f))
+        drawCircle(Brush.linearGradient(listOf(Color(0xFF7895A8), Color(0xFF152B3C), Color(0xFF6D8798))),
+            r * .70f, Offset(cx, cy), style = Stroke(r * .105f))
+        drawCircle(Color(0xFF8CF5FF).copy(alpha = .8f), r * .62f, Offset(cx, cy), style = Stroke(r * .018f))
         for (i in 0 until 32) {
             val a = Math.toRadians(i * 11.25)
             val inner = r * .61f; val outer = r * .68f
@@ -523,6 +548,21 @@ private fun ArcReactor(modifier: Modifier, active: Boolean) {
         drawCircle(Brush.radialGradient(listOf(Color.White, Color(0xFFBFFFFF), Color(0xFF16DFFF), Color.Transparent), Offset(cx, cy), core * 1.9f), core * 1.9f, Offset(cx, cy))
         drawCircle(Brush.radialGradient(listOf(Color.White, Color(0xFFBDFBFF), Color(0xFF0788B8)), Offset(cx - core * .2f, cy - core * .2f), core), core, Offset(cx, cy))
         drawCircle(Color(0xFFBFFFFF), core * .7f, Offset(cx, cy), style = Stroke(r * .014f))
+        val triangle = Path().apply {
+            moveTo(cx, cy - core * .78f)
+            lineTo(cx + core * .78f, cy + core * .58f)
+            lineTo(cx - core * .78f, cy + core * .58f)
+            close()
+        }
+        drawPath(triangle, Brush.linearGradient(listOf(Color(0xFFECFFFF), Color(0xFF26DFFF), Color(0xFF0873B5))))
+        drawPath(triangle, Color(0xFFB8F8FF), style = Stroke(width = r * .025f))
+        val innerTriangle = Path().apply {
+            moveTo(cx, cy - core * .48f)
+            lineTo(cx + core * .48f, cy + core * .36f)
+            lineTo(cx - core * .48f, cy + core * .36f)
+            close()
+        }
+        drawPath(innerTriangle, Brush.linearGradient(listOf(Color(0xFF7DEEFF), Color(0xFF07517D))))
         // Fine honeycomb-like core grid.
         for (row in -4..4) for (col in -4..4) {
             val x = cx + col * core * .19f + (row % 2) * core * .095f
@@ -651,12 +691,37 @@ private suspend fun sendToGemini(
             .post(body.toString().toRequestBody("application/json".toMediaType()))
             .build()
         val response = withContext(Dispatchers.IO) {
-            OkHttpClient.Builder().callTimeout(45, TimeUnit.SECONDS).build().newCall(request).execute().use { res ->
-                val text = res.body?.string().orEmpty()
-                if (!res.isSuccessful) throw IllegalStateException("Gemini HTTP ${res.code}: ${text.take(350)}")
-                val json = JSONObject(text)
-                json.getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text")
+            val client = OkHttpClient.Builder().callTimeout(45, TimeUnit.SECONDS).build()
+            var resultText: String? = null
+            var lastError: String? = null
+            for (attempt in 0..2) {
+                val outcome = client.newCall(request).execute().use { res ->
+                    val responseBody = res.body?.string().orEmpty()
+                    if (res.isSuccessful) {
+                        val json = JSONObject(responseBody)
+                        Result.success(json.getJSONArray("candidates").getJSONObject(0)
+                            .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text"))
+                    } else {
+                        val friendly = when (res.code) {
+                            429 -> "Gemini is receiving too many requests. Wait briefly and try again."
+                            500, 502, 503, 504 -> "Gemini is temporarily unavailable (HTTP ${res.code}). Your API key is not necessarily invalid. Try again shortly."
+                            400 -> "Gemini rejected the request (HTTP 400). Check the model name and request format."
+                            401, 403 -> "Gemini did not authorize this request. Check the API key and its permissions."
+                            else -> "Gemini request failed (HTTP ${res.code}). Please try again."
+                        }
+                        Result.failure<String>(IllegalStateException(friendly))
+                    }
+                }
+                if (outcome.isSuccess) {
+                    resultText = outcome.getOrNull()
+                    break
+                }
+                lastError = outcome.exceptionOrNull()?.message
+                if (attempt < 2 && (lastError?.contains("temporarily unavailable") == true || lastError?.contains("too many requests") == true)) {
+                    Thread.sleep(700L * (attempt + 1))
+                } else break
             }
+            resultText ?: throw IllegalStateException(lastError ?: "Gemini returned an empty response.")
         }
         onAnswer(response.trim())
     } catch (e: Exception) {
