@@ -1,0 +1,619 @@
+package com.marklvii.android
+
+import android.Manifest
+import android.app.Activity
+import android.app.Application
+import android.app.ActivityManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.util.Base64
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+
+private val BG = Color(0xFF020B12)
+private val PANEL = Color(0xFF041722)
+private val CYAN = Color(0xFF00DDF5)
+private val CYAN2 = Color(0xFF72F3FF)
+private val MUTED = Color(0xFF477080)
+private val ORANGE = Color(0xFFFF793D)
+private val GREEN = Color(0xFF38E6A5)
+
+data class ChatLine(val who: String, val text: String)
+data class InstalledApp(val label: String, val packageName: String)
+
+class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var detectedSpeechLocale: String? = null
+    private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startListening()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        window.statusBarColor = android.graphics.Color.rgb(2, 11, 18)
+        window.navigationBarColor = android.graphics.Color.rgb(2, 11, 18)
+        tts = TextToSpeech(this, this)
+        setContent { MarkLVIIApp(
+            onListen = { beginListening() },
+            onStopVoice = { stopVoice() },
+            onSpeak = { speak(it) },
+            detectedLocale = { detectedSpeechLocale }
+        ) }
+    }
+
+    private fun beginListening() {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) return
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            permission.launch(Manifest.permission.RECORD_AUDIO); return
+        }
+        startListening()
+    }
+
+    private fun startListening() {
+        try {
+            speechRecognizer?.destroy()
+            speechRecognizer = if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
+                SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+            } else SpeechRecognizer.createSpeechRecognizer(this)
+
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                // Do not force Uzbek. Android 14+ is allowed to detect/switch language.
+                if (Build.VERSION.SDK_INT >= 34) {
+                    putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
+                    putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
+                    putStringArrayListExtra(
+                        RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES,
+                        arrayListOf("uz-UZ", "en-US", "ru-RU")
+                    )
+                    putStringArrayListExtra(
+                        RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES,
+                        arrayListOf("uz-UZ", "en-US", "ru-RU")
+                    )
+                }
+            }
+            speechRecognizer?.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) { }
+                override fun onBeginningOfSpeech() { }
+                override fun onRmsChanged(rmsdB: Float) { }
+                override fun onBufferReceived(buffer: ByteArray?) { }
+                override fun onEndOfSpeech() { }
+                override fun onError(error: Int) { }
+                override fun onResults(results: Bundle?) {
+                    val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                    if (!text.isNullOrBlank()) {
+                        val lang = if (Build.VERSION.SDK_INT >= 34) {
+                            results.getString(SpeechRecognizer.DETECTED_LANGUAGE)
+                        } else null
+                        detectedSpeechLocale = lang
+                        NativeEvents.onSpeechResult?.invoke(text, lang)
+                    }
+                }
+                override fun onPartialResults(partialResults: Bundle?) { }
+                override fun onEvent(eventType: Int, params: Bundle?) { }
+                override fun onLanguageDetection(results: Bundle) {
+                    if (Build.VERSION.SDK_INT >= 34) {
+                        detectedSpeechLocale = results.getString(SpeechRecognizer.DETECTED_LANGUAGE)
+                    }
+                }
+            })
+            speechRecognizer?.startListening(intent)
+            NativeEvents.onVoiceState?.invoke("LISTENING")
+        } catch (e: Exception) {
+            NativeEvents.onVoiceState?.invoke("ERROR: ${e.message}")
+        }
+    }
+
+    private fun stopVoice() {
+        speechRecognizer?.cancel()
+        tts?.stop()
+        NativeEvents.onVoiceState?.invoke("STANDBY")
+    }
+
+    private fun speak(text: String) {
+        val engine = tts ?: return
+        if (!ttsReady) return
+        val locale = detectedSpeechLocale?.let { Locale.forLanguageTag(it) } ?: guessLocale(text)
+        val result = engine.setLanguage(locale)
+        if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+            engine.setLanguage(Locale.getDefault())
+        }
+        engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "marklvii-reply")
+    }
+
+    private fun guessLocale(text: String): Locale {
+        val lower = text.lowercase()
+        return when {
+            text.any { it in 'а'..'я' || it in 'А'..'Я' } -> Locale("ru")
+            listOf(" o‘", " o'", " g‘", " g'", " uchun", " qanday", " salom", " bo‘ladi", " mumkin").any { lower.contains(it) } -> Locale("uz")
+            else -> Locale.ENGLISH
+        }
+    }
+
+    override fun onInit(status: Int) { ttsReady = status == TextToSpeech.SUCCESS }
+    override fun onDestroy() {
+        speechRecognizer?.destroy()
+        tts?.stop(); tts?.shutdown()
+        super.onDestroy()
+    }
+}
+
+private object NativeEvents {
+    var onSpeechResult: ((String, String?) -> Unit)? = null
+    var onVoiceState: ((String) -> Unit)? = null
+}
+
+@Composable
+private fun MarkLVIIApp(
+    onListen: () -> Unit,
+    onStopVoice: () -> Unit,
+    onSpeak: (String) -> Unit,
+    detectedLocale: () -> String?
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val keyStore = remember { ApiKeyStore(context) }
+    var apiKey by remember { mutableStateOf(keyStore.read()) }
+    var showKeyDialog by remember { mutableStateOf(false) }
+    var showApps by remember { mutableStateOf(false) }
+    var input by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var voiceState by remember { mutableStateOf("STANDBY") }
+    var status by remember { mutableStateOf(readDeviceStatus(context)) }
+    val messages = remember { mutableStateListOf(
+        ChatLine("SYSTEM", "MARK LVII native interface initialized."),
+        ChatLine("SYSTEM", "Android services ready. Awaiting command.")
+    ) }
+    val apps = remember { mutableStateListOf<InstalledApp>() }
+
+    DisposableEffect(Unit) {
+        NativeEvents.onSpeechResult = { spoken, locale ->
+            scope.launch {
+                input = spoken
+                messages.add(ChatLine("USER", spoken))
+                voiceState = "PROCESSING"
+                val localApp = resolveAppCommand(context, spoken)
+                if (localApp != null) {
+                    val ok = launchApp(context, localApp)
+                    messages.add(ChatLine("JARVIS", if (ok) "Opening ${localApp.label}." else "I could not launch ${localApp.label}."))
+                    voiceState = "STANDBY"
+                } else {
+                    sendToGemini(apiKey, spoken, locale, messages, { busy = it }, { answer ->
+                        messages.add(ChatLine("JARVIS", answer)); voiceState = "SPEAKING"; onSpeak(answer)
+                    }, { error ->
+                        messages.add(ChatLine("SYSTEM", error)); voiceState = "ERROR"
+                    })
+                }
+            }
+        }
+        NativeEvents.onVoiceState = { voiceState = it }
+        onDispose { NativeEvents.onSpeechResult = null; NativeEvents.onVoiceState = null }
+    }
+
+    LaunchedEffect(Unit) {
+        while (true) { status = readDeviceStatus(context); delay(2500) }
+    }
+
+    Column(
+        Modifier.fillMaxSize().background(BG).statusBarsPadding().navigationBarsPadding()
+    ) {
+        Header(onSettings = { showKeyDialog = true }, onApps = {
+            apps.clear(); apps.addAll(getLaunchableApps(context)); showApps = true
+        }, voiceState = voiceState)
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 10.dp)) {
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                MetricCard("CPU", status.cpu?.let { "${it.toInt()}%" } ?: "N/A", Modifier.weight(1f))
+                MetricCard("MEMORY", status.memory?.let { "${it.toInt()}%" } ?: "N/A", Modifier.weight(1f))
+                MetricCard("BATTERY", status.battery?.let { "$it%" } ?: "N/A", Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(8.dp))
+            Box(Modifier.fillMaxWidth().height(330.dp).clip(RoundedCornerShape(8.dp))
+                .background(Brush.radialGradient(listOf(Color(0xFF082638), BG), radius = 700f))
+                .border(1.dp, Color(0xFF123B4B), RoundedCornerShape(8.dp)),
+                contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("ARC REACTOR", color = MUTED, fontSize = 10.sp, letterSpacing = 3.sp, fontFamily = FontFamily.Monospace)
+                    Spacer(Modifier.height(2.dp))
+                    ArcReactor(Modifier.fillMaxWidth().height(290.dp), voiceState == "SPEAKING" || voiceState == "LISTENING")
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("COMMUNICATIONS", color = CYAN2, fontSize = 10.sp, letterSpacing = 2.sp, modifier = Modifier.weight(1f))
+                Text(voiceState, color = GREEN, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+            }
+            Spacer(Modifier.height(5.dp))
+            Card(colors = CardDefaults.cardColors(containerColor = PANEL), shape = RoundedCornerShape(7.dp)) {
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 220.dp).padding(10.dp), reverseLayout = false) {
+                    items(messages.takeLast(30)) { line ->
+                        Text("${line.who}: ${line.text}", color = if (line.who == "JARVIS") GREEN else if (line.who == "USER") CYAN2 else MUTED,
+                            fontSize = 11.sp, lineHeight = 16.sp, fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.padding(vertical = 3.dp))
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("COMMAND", color = CYAN2, fontSize = 10.sp, letterSpacing = 2.sp, modifier = Modifier.weight(1f))
+                Text("ANDROID NATIVE", color = MUTED, fontSize = 8.sp)
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(7.dp)).background(PANEL).border(1.dp, Color(0xFF164052), RoundedCornerShape(7.dp)).padding(9.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                BasicTextField(value = input, onValueChange = { input = it }, modifier = Modifier.weight(1f),
+                    textStyle = TextStyle(color = Color.White, fontSize = 13.sp, fontFamily = FontFamily.Monospace),
+                    cursorBrush = SolidColor(CYAN), singleLine = true, decorationBox = { inner ->
+                        if (input.isEmpty()) Text("Enter a command...", color = MUTED, fontSize = 12.sp)
+                        inner()
+                    })
+                Text("SEND  ›", color = CYAN, fontSize = 11.sp, modifier = Modifier.clickable {
+                    val msg = input.trim()
+                    if (msg.isNotEmpty() && !busy) {
+                        input = ""; messages.add(ChatLine("USER", msg))
+                        scope.launch {
+                            val localApp = resolveAppCommand(context, msg)
+                            if (localApp != null) {
+                                val ok = launchApp(context, localApp)
+                                messages.add(ChatLine("JARVIS", if (ok) "Opening ${localApp.label}." else "Could not launch ${localApp.label}."))
+                            } else {
+                                sendToGemini(apiKey, msg, null, messages, { busy = it }, { answer ->
+                                    messages.add(ChatLine("JARVIS", answer)); onSpeak(answer)
+                                }, { err -> messages.add(ChatLine("SYSTEM", err)) })
+                            }
+                        }
+                    }
+                })
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                HudButton(if (voiceState == "LISTENING") "LISTENING…" else "MIC / VOICE", Modifier.weight(1f), active = voiceState == "LISTENING", onClick = onListen)
+                HudButton("INTERRUPT", Modifier.weight(1f), danger = true, onClick = onStopVoice)
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+
+    if (showKeyDialog) {
+        var draft by remember { mutableStateOf(apiKey) }
+        AlertDialog(
+            onDismissRequest = { showKeyDialog = false },
+            title = { Text("Gemini API Key", color = CYAN2) },
+            text = {
+                Column {
+                    Text("Key is encrypted with Android Keystore on this device.", color = MUTED, fontSize = 12.sp)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(value = draft, onValueChange = { draft = it }, label = { Text("API key") }, singleLine = true)
+                }
+            },
+            confirmButton = { TextButton(onClick = { apiKey = draft.trim(); keyStore.save(apiKey); showKeyDialog = false }) { Text("SAVE") } },
+            dismissButton = { TextButton(onClick = { showKeyDialog = false }) { Text("CANCEL") } },
+            containerColor = PANEL
+        )
+    }
+    if (showApps) {
+        AlertDialog(
+            onDismissRequest = { showApps = false },
+            title = { Text("INSTALLED APPLICATIONS", color = CYAN2) },
+            text = {
+                if (apps.isEmpty()) Text("No launcher apps were returned by Android PackageManager.", color = MUTED)
+                else LazyColumn(Modifier.heightIn(max = 440.dp)) {
+                    items(apps) { app ->
+                        Row(Modifier.fillMaxWidth().clickable {
+                            val ok = launchApp(context, app)
+                            messages.add(ChatLine("ANDROID", if (ok) "Launched ${app.label}" else "Could not launch ${app.label}"))
+                            showApps = false
+                        }.padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(app.label, color = Color.White, modifier = Modifier.weight(1f), fontSize = 13.sp)
+                            Text("OPEN", color = CYAN, fontSize = 10.sp)
+                        }
+                        HorizontalDivider(color = Color(0xFF163644))
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showApps = false }) { Text("CLOSE") } },
+            containerColor = PANEL
+        )
+    }
+}
+
+@Composable
+private fun Header(onSettings: () -> Unit, onApps: () -> Unit, voiceState: String) {
+    Row(Modifier.fillMaxWidth().background(Color(0xFF03131E)).padding(horizontal = 12.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text("◇", color = CYAN, fontSize = 24.sp)
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Text("J.A.R.V.I.S", color = Color(0xFFD9F8FF), fontSize = 17.sp, letterSpacing = 3.sp)
+            Text("MARK LVII  /  PERSONAL AI SYSTEM", color = MUTED, fontSize = 7.sp, letterSpacing = 1.sp)
+        }
+        Text("● ${if (voiceState.startsWith("ERROR")) "ERROR" else "ONLINE"}", color = GREEN, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+        Spacer(Modifier.width(12.dp))
+        Text("⚙", color = CYAN2, fontSize = 19.sp, modifier = Modifier.clickable { onSettings() })
+        Spacer(Modifier.width(12.dp))
+        Text("☷", color = CYAN2, fontSize = 19.sp, modifier = Modifier.clickable { onApps() })
+    }
+}
+
+@Composable
+private fun MetricCard(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier.clip(RoundedCornerShape(6.dp)).background(PANEL).border(1.dp, Color(0xFF123746), RoundedCornerShape(6.dp)).padding(9.dp)) {
+        Text(label, color = MUTED, fontSize = 8.sp, letterSpacing = 1.sp)
+        Spacer(Modifier.height(4.dp))
+        Text(value, color = CYAN2, fontSize = 15.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun HudButton(label: String, modifier: Modifier = Modifier, active: Boolean = false, danger: Boolean = false, onClick: () -> Unit) {
+    val color = if (danger) Color(0xFFFF5478) else CYAN
+    Box(modifier.clip(RoundedCornerShape(5.dp)).background(if (active) Color(0xFF063A46) else PANEL)
+        .border(1.dp, if (active) GREEN else color.copy(alpha = .55f), RoundedCornerShape(5.dp))
+        .clickable { onClick() }.padding(vertical = 13.dp), contentAlignment = Alignment.Center) {
+        Text(label, color = if (active) GREEN else color, fontSize = 10.sp, letterSpacing = 1.sp, fontFamily = FontFamily.Monospace)
+    }
+}
+
+@Composable
+private fun ArcReactor(modifier: Modifier, active: Boolean) {
+    val transition = rememberInfiniteTransition(label = "reactor")
+    val rotation by transition.animateFloat(0f, 360f, infiniteRepeatable(tween(18000, easing = FastOutSlowInEasing), RepeatMode.Restart), label = "rotation")
+    val pulse by transition.animateFloat(.92f, 1.05f, infiniteRepeatable(tween(1200), RepeatMode.Reverse), label = "pulse")
+    Canvas(modifier) {
+        val cx = size.width / 2; val cy = size.height / 2
+        val r = minOf(size.width, size.height) * .39f
+        drawCircle(Brush.radialGradient(listOf(Color(0x5530EFFF), Color.Transparent), center = Offset(cx, cy), radius = r * 1.65f), r * 1.65f, Offset(cx, cy))
+        drawCircle(Color(0xFF0A1B2A), r * .99f, Offset(cx, cy), style = Stroke(r * .12f))
+        drawCircle(Color(0xFF54798C), r * .92f, Offset(cx, cy), style = Stroke(r * .018f))
+        drawCircle(Color(0xFF8AEFFF), r * .81f, Offset(cx, cy), style = Stroke(r * .022f))
+        rotate(rotation, Offset(cx, cy)) {
+            for (i in 0 until 8) {
+                rotate(i * 45f, Offset(cx, cy)) {
+                    val y = cy - r * .86f
+                    drawRoundRect(Brush.linearGradient(listOf(Color(0xFFFFB078), Color(0xFF642D22), Color(0xFFFF8A4A))),
+                        Offset(cx - r * .075f, y - r * .115f), Size(r * .15f, r * .23f), cornerRadius = androidx.compose.ui.geometry.CornerRadius(r * .025f))
+                    for (k in 0 until 5) {
+                        val yy = y - r * .08f + k * r * .04f
+                        drawLine(Color(0xFFFFC08A), Offset(cx - r * .052f, yy), Offset(cx + r * .052f, yy), strokeWidth = r * .012f)
+                    }
+                }
+            }
+        }
+        rotate(-rotation * .22f, Offset(cx, cy)) {
+            for (i in 0 until 8) {
+                rotate(i * 45f + 22.5f, Offset(cx, cy)) {
+                    val y = cy - r * .86f
+                    drawRoundRect(Brush.linearGradient(listOf(Color(0xFFBFFFFF), Color(0xFF12BFEA), Color(0xFF06486D))),
+                        Offset(cx - r * .065f, y - r * .13f), Size(r * .13f, r * .26f), cornerRadius = androidx.compose.ui.geometry.CornerRadius(r * .02f))
+                    drawRoundRect(Color(0xFF9DF8FF), Offset(cx - r * .065f, y - r * .13f), Size(r * .13f, r * .26f),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(r * .02f), style = Stroke(r * .009f))
+                }
+            }
+        }
+        drawCircle(Color(0xFF0A1B28), r * .68f, Offset(cx, cy), style = Stroke(r * .075f))
+        drawCircle(Color(0xFF8CF5FF), r * .62f, Offset(cx, cy), style = Stroke(r * .018f))
+        for (i in 0 until 32) {
+            val a = Math.toRadians(i * 11.25)
+            val inner = r * .61f; val outer = r * .68f
+            drawLine(Color(0xFF9CF8FF).copy(alpha = if (i % 2 == 0) .95f else .35f),
+                Offset(cx + kotlin.math.cos(a).toFloat() * inner, cy + kotlin.math.sin(a).toFloat() * inner),
+                Offset(cx + kotlin.math.cos(a).toFloat() * outer, cy + kotlin.math.sin(a).toFloat() * outer), strokeWidth = r * .012f)
+        }
+        val core = r * .34f * if (active) pulse * 1.08f else pulse
+        drawCircle(Brush.radialGradient(listOf(Color.White, Color(0xFFBFFFFF), Color(0xFF16DFFF), Color.Transparent), Offset(cx, cy), core * 1.9f), core * 1.9f, Offset(cx, cy))
+        drawCircle(Brush.radialGradient(listOf(Color.White, Color(0xFFBDFBFF), Color(0xFF0788B8)), Offset(cx - core * .2f, cy - core * .2f), core), core, Offset(cx, cy))
+        drawCircle(Color(0xFFBFFFFF), core * .7f, Offset(cx, cy), style = Stroke(r * .014f))
+        // Fine honeycomb-like core grid.
+        for (row in -4..4) for (col in -4..4) {
+            val x = cx + col * core * .19f + (row % 2) * core * .095f
+            val y = cy + row * core * .17f
+            if (kotlin.math.hypot((x-cx).toDouble(), (y-cy).toDouble()) < core * .58) {
+                drawCircle(Color(0xFF08799D).copy(alpha = .32f), core * .018f, Offset(x,y))
+            }
+        }
+    }
+}
+
+data class DeviceStatus(val cpu: Float?, val memory: Float?, val battery: Int?)
+private fun readDeviceStatus(context: Context): DeviceStatus {
+    val memory = try {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val info = ActivityManager.MemoryInfo(); am.getMemoryInfo(info)
+        if (info.totalMem > 0) ((info.totalMem - info.availMem).toFloat() / info.totalMem * 100f) else null
+    } catch (_: Exception) { null }
+    val battery = try {
+        val intent = context.registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+        if (level >= 0 && scale > 0) (level * 100 / scale) else null
+    } catch (_: Exception) { null }
+    val cpu = try {
+        val first = readCpuTicks()
+        Thread.sleep(80)
+        val second = readCpuTicks()
+        if (first != null && second != null) {
+            val total = second.first - first.first; val idle = second.second - first.second
+            if (total > 0) (100f * (1f - idle.toFloat() / total)).coerceIn(0f,100f) else null
+        } else null
+    } catch (_: Exception) { null }
+    return DeviceStatus(cpu, memory, battery)
+}
+private fun readCpuTicks(): Pair<Long,Long>? = try {
+    val fields = File("/proc/stat").readLines().first().trim().split(Regex("\\s+")).drop(1).map { it.toLong() }
+    val idle = fields[3] + (fields.getOrNull(4) ?: 0L)
+    Pair(fields.sum(), idle)
+} catch (_: Exception) { null }
+
+private fun getLaunchableApps(context: Context): List<InstalledApp> {
+    val pm = context.packageManager
+    val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+    return pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
+        .mapNotNull { info ->
+            val packageName = info.activityInfo?.packageName ?: return@mapNotNull null
+            val label = info.loadLabel(pm)?.toString()?.takeIf { it.isNotBlank() } ?: packageName
+            InstalledApp(label, packageName)
+        }.distinctBy { it.packageName }.sortedBy { it.label.lowercase() }
+}
+private fun launchApp(context: Context, app: InstalledApp): Boolean {
+    return try {
+        val intent = context.packageManager.getLaunchIntentForPackage(app.packageName) ?: return false
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+        true
+    } catch (_: Exception) { false }
+}
+
+private fun resolveAppCommand(context: Context, raw: String): InstalledApp? {
+    val text = raw.trim().lowercase()
+    val prefixes = listOf("open ", "launch ", "start ", "och ", "ochib ber ", "ishga tushir ", "ishga tushur ")
+    val prefix = prefixes.firstOrNull { text.startsWith(it) } ?: return null
+    val target = text.removePrefix(prefix).trim()
+    if (target.isBlank()) return null
+    return getLaunchableApps(context).firstOrNull {
+        it.label.lowercase() == target || it.label.lowercase().contains(target) || it.packageName.lowercase().contains(target)
+    }
+}
+
+private suspend fun sendToGemini(
+    key: String, userText: String, detectedLocale: String?, messages: MutableList<ChatLine>,
+    setBusy: (Boolean) -> Unit, onAnswer: (String) -> Unit, onError: (String) -> Unit
+) {
+    if (key.isBlank()) { onError("Gemini API key is missing. Open Settings and add your key."); return }
+    setBusy(true)
+    try {
+        val localeHint = detectedLocale?.let { "The speech recognizer detected language: $it." } ?: "Infer the language from the user's message."
+        val systemText = """
+            You are J.A.R.V.I.S., the MARK LVII personal assistant.
+            $localeHint
+            Reply in the SAME language the user used. Do not translate an English message into Uzbek or Uzbek into English.
+            Preserve the user's language and script. If the language is ambiguous, respond in the language of the latest message.
+            Be concise, useful, and honest about actions. Do not claim to control another app's screen; the native app-control feature can launch apps only.
+        """.trimIndent()
+        val contents = JSONArray()
+        messages.takeLast(16).filter { it.who == "USER" || it.who == "JARVIS" }.forEach { line ->
+            contents.put(JSONObject()
+                .put("role", if (line.who == "JARVIS") "model" else "user")
+                .put("parts", JSONArray().put(JSONObject().put("text", line.text))))
+        }
+        if (contents.length() == 0) {
+            contents.put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", userText))))
+        }
+        val body = JSONObject()
+            .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemText))))
+            .put("contents", contents)
+            .put("generationConfig", JSONObject().put("temperature", 0.7).put("maxOutputTokens", 1200))
+        val request = Request.Builder()
+            .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$key")
+            .post(body.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        val response = withContext(Dispatchers.IO) {
+            OkHttpClient.Builder().callTimeout(45, TimeUnit.SECONDS).build().newCall(request).execute().use { res ->
+                val text = res.body?.string().orEmpty()
+                if (!res.isSuccessful) throw IllegalStateException("Gemini HTTP ${res.code}: ${text.take(350)}")
+                val json = JSONObject(text)
+                json.getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text")
+            }
+        }
+        onAnswer(response.trim())
+    } catch (e: Exception) {
+        onError("AI request failed: ${e.message ?: "unknown error"}")
+    } finally { setBusy(false) }
+}
+
+private class ApiKeyStore(context: Context) {
+    private val prefs = context.getSharedPreferences("mark_lvii_secure", Context.MODE_PRIVATE)
+    private val alias = "mark_lvii_gemini_aes"
+    private fun key(): SecretKey {
+        val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(alias, null) as? SecretKey)?.let { return it }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
+        return generator.generateKey()
+    }
+    fun save(value: String) {
+        if (value.isBlank()) { prefs.edit().remove("cipher").remove("iv").apply(); return }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key())
+        val encrypted = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+        prefs.edit().putString("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+            .putString("cipher", Base64.encodeToString(encrypted, Base64.NO_WRAP)).apply()
+    }
+    fun read(): String = try {
+        val iv = Base64.decode(prefs.getString("iv", null), Base64.NO_WRAP)
+        val data = Base64.decode(prefs.getString("cipher", null), Base64.NO_WRAP)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
+        String(cipher.doFinal(data), Charsets.UTF_8)
+    } catch (_: Exception) { "" }
+}
