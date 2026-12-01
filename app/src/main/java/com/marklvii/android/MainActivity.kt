@@ -75,13 +75,13 @@ import javax.crypto.spec.GCMParameterSpec
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 
-private val BG = Color(0xFF020B12)
-private val PANEL = Color(0xFF041722)
-private val CYAN = Color(0xFF00DDF5)
-private val CYAN2 = Color(0xFF72F3FF)
-private val MUTED = Color(0xFF477080)
-private val ORANGE = Color(0xFFFF793D)
-private val GREEN = Color(0xFF38E6A5)
+private var BG = Color(0xFF020B12)
+private var PANEL = Color(0xFF041722)
+private var CYAN = Color(0xFF00DDF5)
+private var CYAN2 = Color(0xFF72F3FF)
+private var MUTED = Color(0xFF477080)
+private var ORANGE = Color(0xFFFF793D)
+private var GREEN = Color(0xFF38E6A5)
 
 data class ChatLine(val who: String, val text: String)
 data class InstalledApp(val label: String, val packageName: String)
@@ -226,6 +226,9 @@ private fun MarkLVIIApp(
     var apiKey by remember { mutableStateOf(keyStore.read()) }
     var showKeyDialog by remember { mutableStateOf(false) }
     var showApps by remember { mutableStateOf(false) }
+    var darkMode by remember { mutableStateOf(context.getSharedPreferences("mark_lvii", Context.MODE_PRIVATE).getBoolean("dark_mode", true)) }
+    var updateInfo by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var voiceState by remember { mutableStateOf("STANDBY") }
@@ -235,6 +238,21 @@ private fun MarkLVIIApp(
         ChatLine("SYSTEM", "Android services ready. Awaiting command.")
     ) }
     val apps = remember { mutableStateListOf<InstalledApp>() }
+    fun applyTheme(dark: Boolean, persist: Boolean = true) {
+        darkMode = dark
+        if (persist) context.getSharedPreferences("mark_lvii", Context.MODE_PRIVATE).edit().putBoolean("dark_mode", dark).apply()
+        BG = if (dark) Color(0xFF020B12) else Color(0xFFF2F7FA)
+        PANEL = if (dark) Color(0xFF041722) else Color(0xFFFFFFFF)
+        CYAN = if (dark) Color(0xFF00DDF5) else Color(0xFF007D9B)
+        CYAN2 = if (dark) Color(0xFF72F3FF) else Color(0xFF075B70)
+        MUTED = if (dark) Color(0xFF477080) else Color(0xFF607985)
+        ORANGE = Color(0xFFFF793D)
+        GREEN = if (dark) Color(0xFF38E6A5) else Color(0xFF087A55)
+    }
+    SideEffect { applyTheme(darkMode, false) }
+
+
+    val currentApiKey by rememberUpdatedState(apiKey)
 
     DisposableEffect(Unit) {
         NativeEvents.onSpeechResult = { spoken, locale ->
@@ -242,13 +260,11 @@ private fun MarkLVIIApp(
                 input = spoken
                 messages.add(ChatLine("USER", spoken))
                 voiceState = "PROCESSING"
-                val localApp = resolveAppCommand(context, spoken)
-                if (localApp != null) {
-                    val ok = launchApp(context, localApp)
-                    messages.add(ChatLine("JARVIS", if (ok) "Opening ${localApp.label}." else "I could not launch ${localApp.label}."))
-                    voiceState = "STANDBY"
+                val nativeResult = runNativeCommand(context, spoken)
+                if (nativeResult != null) {
+                    messages.add(ChatLine("JARVIS", nativeResult)); voiceState = "STANDBY"; onSpeak(nativeResult)
                 } else {
-                    sendToGemini(apiKey, spoken, locale, messages, { busy = it }, { answer ->
+                    sendToGemini(currentApiKey, spoken, locale, messages, { busy = it }, { answer ->
                         messages.add(ChatLine("JARVIS", answer)); voiceState = "SPEAKING"; onSpeak(answer)
                     }, { error ->
                         messages.add(ChatLine("SYSTEM", error)); voiceState = "ERROR"
@@ -267,9 +283,25 @@ private fun MarkLVIIApp(
     Column(
         Modifier.fillMaxSize().background(BG).statusBarsPadding().navigationBarsPadding()
     ) {
-        Header(onSettings = { showKeyDialog = true }, onApps = {
+        Header(onSettings = { showKeyDialog = true }, onTheme = { applyTheme(!darkMode) }, onUpdate = {
+            scope.launch {
+                try {
+                    val pair = withContext(Dispatchers.IO) {
+                        val req = Request.Builder().url("https://api.github.com/repos/umidjon-mamadjanov/Mark-LVII-Android/releases/latest").header("Accept", "application/vnd.github+json").build()
+                        OkHttpClient().newCall(req).execute().use { response ->
+                            if (!response.isSuccessful) throw IllegalStateException("GitHub HTTP ${response.code}")
+                            val json = JSONObject(response.body?.string().orEmpty())
+                            Pair(json.optString("tag_name", ""), json.optString("html_url", "https://github.com/umidjon-mamadjanov/Mark-LVII-Android/releases"))
+                        }
+                    }
+                    updateInfo = pair
+                    showUpdateDialog = pair.first.removePrefix("v") != "1.1.0" && pair.first.isNotBlank()
+                    if (!showUpdateDialog) messages.add(ChatLine("SYSTEM", "No newer release found or release tag is not configured."))
+                } catch (e: Exception) { messages.add(ChatLine("SYSTEM", "Update check failed: ${e.message}")) }
+            }
+        }, onApps = {
             apps.clear(); apps.addAll(getLaunchableApps(context)); showApps = true
-        }, voiceState = voiceState)
+        }, voiceState = voiceState, darkMode = darkMode)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 10.dp)) {
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -312,7 +344,7 @@ private fun MarkLVIIApp(
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(7.dp)).background(PANEL).border(1.dp, Color(0xFF164052), RoundedCornerShape(7.dp)).padding(9.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 BasicTextField(value = input, onValueChange = { input = it }, modifier = Modifier.weight(1f),
-                    textStyle = TextStyle(color = Color.White, fontSize = 13.sp, fontFamily = FontFamily.Monospace),
+                    textStyle = TextStyle(color = if (darkMode) Color.White else Color(0xFF10232B), fontSize = 13.sp, fontFamily = FontFamily.Monospace),
                     cursorBrush = SolidColor(CYAN), singleLine = true, decorationBox = { inner ->
                         if (input.isEmpty()) Text("Enter a command...", color = MUTED, fontSize = 12.sp)
                         inner()
@@ -322,10 +354,9 @@ private fun MarkLVIIApp(
                     if (msg.isNotEmpty() && !busy) {
                         input = ""; messages.add(ChatLine("USER", msg))
                         scope.launch {
-                            val localApp = resolveAppCommand(context, msg)
-                            if (localApp != null) {
-                                val ok = launchApp(context, localApp)
-                                messages.add(ChatLine("JARVIS", if (ok) "Opening ${localApp.label}." else "Could not launch ${localApp.label}."))
+                            val nativeResult = runNativeCommand(context, msg)
+                            if (nativeResult != null) {
+                                messages.add(ChatLine("JARVIS", nativeResult)); onSpeak(nativeResult)
                             } else {
                                 sendToGemini(apiKey, msg, null, messages, { busy = it }, { answer ->
                                     messages.add(ChatLine("JARVIS", answer)); onSpeak(answer)
@@ -361,6 +392,21 @@ private fun MarkLVIIApp(
             containerColor = PANEL
         )
     }
+    if (showUpdateDialog && updateInfo != null) {
+        AlertDialog(
+            onDismissRequest = { showUpdateDialog = false },
+            title = { Text("MARK LVII update available", color = CYAN2) },
+            text = { Text("New release ${updateInfo!!.first} is available on GitHub. Open the release page to review and install it.", color = MUTED) },
+            confirmButton = { TextButton(onClick = {
+                val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(updateInfo!!.second))
+                context.startActivity(intent)
+                showUpdateDialog = false
+            }) { Text("OPEN GITHUB RELEASE") } },
+            dismissButton = { TextButton(onClick = { showUpdateDialog = false }) { Text("LATER") } },
+            containerColor = PANEL
+        )
+    }
+
     if (showApps) {
         AlertDialog(
             onDismissRequest = { showApps = false },
@@ -388,7 +434,7 @@ private fun MarkLVIIApp(
 }
 
 @Composable
-private fun Header(onSettings: () -> Unit, onApps: () -> Unit, voiceState: String) {
+private fun Header(onSettings: () -> Unit, onTheme: () -> Unit, onUpdate: () -> Unit, onApps: () -> Unit, voiceState: String, darkMode: Boolean) {
     Row(Modifier.fillMaxWidth().background(Color(0xFF03131E)).padding(horizontal = 12.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Text("◇", color = CYAN, fontSize = 24.sp)
@@ -399,6 +445,10 @@ private fun Header(onSettings: () -> Unit, onApps: () -> Unit, voiceState: Strin
         }
         Text("● ${if (voiceState.startsWith("ERROR")) "ERROR" else "ONLINE"}", color = GREEN, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
         Spacer(Modifier.width(12.dp))
+        Text(if (darkMode) "☀" else "☾", color = CYAN2, fontSize = 17.sp, modifier = Modifier.clickable { onTheme() })
+        Spacer(Modifier.width(8.dp))
+        Text("↻", color = CYAN2, fontSize = 19.sp, modifier = Modifier.clickable { onUpdate() })
+        Spacer(Modifier.width(8.dp))
         Text("⚙", color = CYAN2, fontSize = 19.sp, modifier = Modifier.clickable { onSettings() })
         Spacer(Modifier.width(12.dp))
         Text("☷", color = CYAN2, fontSize = 19.sp, modifier = Modifier.clickable { onApps() })
@@ -533,15 +583,39 @@ private fun launchApp(context: Context, app: InstalledApp): Boolean {
     } catch (_: Exception) { false }
 }
 
-private fun resolveAppCommand(context: Context, raw: String): InstalledApp? {
-    val text = raw.trim().lowercase()
-    val prefixes = listOf("open ", "launch ", "start ", "och ", "ochib ber ", "ishga tushir ", "ishga tushur ")
-    val prefix = prefixes.firstOrNull { text.startsWith(it) } ?: return null
-    val target = text.removePrefix(prefix).trim()
-    if (target.isBlank()) return null
-    return getLaunchableApps(context).firstOrNull {
-        it.label.lowercase() == target || it.label.lowercase().contains(target) || it.packageName.lowercase().contains(target)
+private fun runNativeCommand(context: Context, raw: String): String? {
+    val text = raw.trim()
+    val lower = text.lowercase()
+    fun open(uri: String): String? = try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        "Opening requested service."
+    } catch (_: Exception) { "Could not open that service on this device." }
+
+    val appPrefixes = listOf("open ", "launch ", "start ", "och ", "ochib ber ", "ishga tushir ", "ishga tushur ")
+    val appPrefix = appPrefixes.firstOrNull { lower.startsWith(it) }
+    if (appPrefix != null) {
+        val target = lower.removePrefix(appPrefix).trim()
+        val app = getLaunchableApps(context).firstOrNull { it.label.lowercase() == target || it.label.lowercase().contains(target) || it.packageName.lowercase().contains(target) }
+        if (app != null) return if (launchApp(context, app)) "Opening ${app.label}." else "Could not launch ${app.label}."
     }
+    val searchPrefixes = listOf("search ", "google ", "qidir ", "google dan qidir ")
+    val searchPrefix = searchPrefixes.firstOrNull { lower.startsWith(it) }
+    if (searchPrefix != null) return open("https://www.google.com/search?q=" + android.net.Uri.encode(text.removePrefix(text.take(searchPrefix.length))))
+    val youtubePrefixes = listOf("youtube ", "youtube dan qidir ", "find on youtube ", "youtube search ")
+    val ytPrefix = youtubePrefixes.firstOrNull { lower.startsWith(it) }
+    if (ytPrefix != null) return open("https://www.youtube.com/results?search_query=" + android.net.Uri.encode(text.drop(ytPrefix.length)))
+    if (lower.startsWith("call ") || lower.startsWith("qo'ng'iroq ") || lower.startsWith("qongiroq ") || lower.startsWith("telefon qil ")) {
+        val target = text.substringAfter(' ').trim()
+        val number = target.filter { it.isDigit() || it == '+' || it == '*' || it == '#' }
+        if (number.length >= 5) {
+            return try { context.startActivity(Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:" + android.net.Uri.encode(number))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); "Dialer opened. Review the number and confirm the call." } catch (_: Exception) { "Could not open the phone dialer." }
+        }
+        return "For now, use a phone number after 'call'. Contact-name lookup will be added with explicit Contacts permission."
+    }
+    if (lower in listOf("settings", "open settings", "sozlamalar", "sozlamalarni och")) {
+        return try { context.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); "Opening Android Settings." } catch (_: Exception) { "Could not open Settings." }
+    }
+    return null
 }
 
 private suspend fun sendToGemini(
@@ -571,9 +645,9 @@ private suspend fun sendToGemini(
         val body = JSONObject()
             .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemText))))
             .put("contents", contents)
-            .put("generationConfig", JSONObject().put("temperature", 0.7).put("maxOutputTokens", 1200))
+            .put("generationConfig", JSONObject().put("maxOutputTokens", 1200))
         val request = Request.Builder()
-            .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$key")
+            .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=$key")
             .post(body.toString().toRequestBody("application/json".toMediaType()))
             .build()
         val response = withContext(Dispatchers.IO) {
