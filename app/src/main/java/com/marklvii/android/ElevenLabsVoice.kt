@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit
  */
 internal object ElevenLabsVoice {
     const val DEFAULT_VOICE_ID = "JBFqnCBsd6RMkjVDRZzb"
-    private const val MODEL_ID = "eleven_multilingual_v2"
+    private const val MODEL_ID = "eleven_v3"
 
     private val client by lazy {
         OkHttpClient.Builder()
@@ -28,7 +28,7 @@ internal object ElevenLabsVoice {
             .build()
     }
 
-    suspend fun synthesize(apiKey: String, text: String, voiceId: String): ByteArray =
+    suspend fun synthesize(apiKey: String, text: String, voiceId: String, languageCode: String = detectLanguageCode(text)): ByteArray =
         withContext(Dispatchers.IO) {
             require(apiKey.isNotBlank()) { "ElevenLabs API key is missing." }
             require(text.isNotBlank()) { "Speech text is empty." }
@@ -37,6 +37,7 @@ internal object ElevenLabsVoice {
             val payload = JSONObject()
                 .put("text", text)
                 .put("model_id", MODEL_ID)
+                .put("language_code", languageCode)
                 .put("voice_settings", JSONObject()
                     .put("stability", 0.5)
                     .put("similarity_boost", 0.75)
@@ -71,4 +72,26 @@ internal object ElevenLabsVoice {
                     ?: throw IOException("ElevenLabs returned an empty audio response.")
             }
         }
+}
+
+
+/**
+ * Lightweight language routing for TTS. Uzbek and English are both Latin-script,
+ * so Uzbek-specific characters and common function words are used as additional signals.
+ * Eleven v3 supports Uzbek, Russian and English.
+ */
+internal fun detectLanguageCode(text: String): String {
+    val value = text.lowercase()
+    val cyrillic = value.count { it in '\u0400'..'\u04FF' }
+    val latin = value.count { it in 'a'..'z' || it in '\u00C0'..'\u024F' }
+    if (cyrillic > 0 && cyrillic >= latin * 0.12) return "ru"
+
+    val uzbekChars = listOf('ʻ', 'ʼ', '’', '‘', 'ғ', 'қ', 'ў', 'ҳ')
+    if (value.any { it in uzbekChars }) return "uz"
+
+    val uzbekWords = Regex("\\b(salom|assalomu|alaykum|men|sen|siz|biz|uchun|qanday|nima|nega|qachon|bugun|ertaga|rahmat|iltimos|mumkin|kerak|bo\\w+|emas|haqida|bilan|yoki|lekin|shuning|demak|mana|endi|yaxshi|tushunarli)\\b")
+    val matches = uzbekWords.findAll(value).count()
+    if (matches >= 2 || (matches >= 1 && value.split(Regex("\\s+")).size <= 8)) return "uz"
+
+    return "en"
 }
