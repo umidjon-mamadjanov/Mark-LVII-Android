@@ -29,6 +29,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -60,6 +61,8 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -512,161 +515,43 @@ private fun HudButton(label: String, modifier: Modifier = Modifier, active: Bool
 
 @Composable
 private fun ArcReactor(modifier: Modifier, active: Boolean) {
-    val transition = rememberInfiniteTransition(label = "reactor")
-    val rotation by transition.animateFloat(
-        0f, 360f,
-        infiniteRepeatable(tween(36000, easing = LinearEasing), RepeatMode.Restart),
-        label = "reactorRotation"
+    val transition = rememberInfiniteTransition(label = "reactorIcon")
+    val glow by transition.animateFloat(
+        .72f, 1f,
+        infiniteRepeatable(tween(1700, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "reactorGlow"
     )
-    val pulse by transition.animateFloat(
-        .985f, 1.025f,
-        infiniteRepeatable(tween(1900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "reactorPulse"
-    )
-    Canvas(modifier) {
-        val cx = size.width / 2f
-        val cy = size.height / 2f
-        val side = minOf(size.width, size.height)
-        val u = side / 2.25f
-        val frame = side * .47f
-        val center = Offset(cx, cy)
-
-        // Icon-matched rounded-square housing.
-        drawRoundRect(
-            Brush.linearGradient(listOf(Color(0xFF07182D), Color(0xFF102D4D), Color(0xFF061326))),
-            Offset(cx - frame, cy - frame), Size(frame * 2f, frame * 2f),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(side * .17f)
-        )
-        drawRoundRect(
-            Brush.linearGradient(listOf(Color(0xFF0876D8), Color(0xFF52E8FF), Color(0xFF0875D5), Color(0xFF26CFFF))),
-            Offset(cx - frame, cy - frame), Size(frame * 2f, frame * 2f),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(side * .17f),
-            style = Stroke(side * .014f)
-        )
-        drawRoundRect(
-            Color(0xFF2B80B5).copy(alpha = .25f),
-            Offset(cx - frame * .91f, cy - frame * .91f), Size(frame * 1.82f, frame * 1.82f),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(side * .14f),
-            style = Stroke(side * .003f)
-        )
-
-        // Dark mechanical base and brushed-steel outer ring.
-        drawCircle(Color(0xFF020916), u * .88f, center)
-        drawCircle(
-            Brush.sweepGradient(listOf(
-                Color(0xFF182B42), Color(0xFFB8D0E0), Color(0xFF526E88),
-                Color(0xFFD9EAF3), Color(0xFF314B67), Color(0xFF182B42)
-            )),
-            u * .72f, center, style = Stroke(u * .115f)
-        )
-        drawCircle(Color(0xFF061426), u * .655f, center, style = Stroke(u * .028f))
-        drawCircle(
-            Brush.sweepGradient(listOf(Color(0xFF00AFFF), Color(0xFFB8F8FF), Color(0xFF0879D5), Color(0xFF20DFFF))),
-            u * .615f, center, style = Stroke(u * .018f)
-        )
-
-        // Eight luminous blue chambers behind the inner retaining ring.
-        rotate(rotation * .12f, center) {
-            for (i in 0 until 8) {
-                rotate(i * 45f, center) {
-                    val y = cy - u * .535f
-                    val chamber = Path().apply {
-                        moveTo(cx - u * .075f, y + u * .075f)
-                        lineTo(cx - u * .052f, y - u * .105f)
-                        lineTo(cx + u * .052f, y - u * .105f)
-                        lineTo(cx + u * .075f, y + u * .075f)
-                        close()
-                    }
-                    drawPath(chamber, Brush.linearGradient(listOf(Color(0xFF0873C9), Color(0xFF00D7FF), Color(0xFF07549A))))
-                    drawPath(chamber, Color(0xFF55DFFF), style = Stroke(u * .009f))
-                }
-            }
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val radius = minOf(size.width, size.height) * .47f
+            val center = Offset(size.width / 2f, size.height / 2f)
+            drawCircle(
+                Brush.radialGradient(
+                    listOf(
+                        Color(0xFF00CFFF).copy(alpha = .20f * glow),
+                        Color(0xFF0879D5).copy(alpha = .12f * glow),
+                        Color.Transparent
+                    ),
+                    center = center,
+                    radius = radius
+                ),
+                radius,
+                center
+            )
+            drawCircle(
+                Color(0xFF28DFFF).copy(alpha = .16f * glow),
+                radius * .88f,
+                center,
+                style = Stroke(radius * .018f)
+            )
         }
-
-        // Inner dark ring with precise cyan raceway.
-        drawCircle(Color(0xFF07172A), u * .515f, center, style = Stroke(u * .075f))
-        drawCircle(
-            Brush.sweepGradient(listOf(Color(0xFF183A59), Color(0xFF9ABED1), Color(0xFF254765), Color(0xFFB9DCEB), Color(0xFF183A59))),
-            u * .515f, center, style = Stroke(u * .022f)
+        // Reuse the exact launcher artwork so the in-app reactor and app icon cannot drift apart.
+        Image(
+            painter = painterResource(id = R.mipmap.ic_launcher),
+            contentDescription = "MARK LVII Arc Reactor",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxHeight().aspectRatio(1f)
         )
-        drawCircle(Color(0xFF58E8FF).copy(alpha = .85f), u * .455f, center, style = Stroke(u * .009f))
-
-        // Eight external armored clamps, matching the icon's radial plates.
-        rotate(rotation * .08f, center) {
-            for (i in 0 until 8) {
-                rotate(i * 45f, center) {
-                    val y = cy - u * .715f
-                    val armor = Path().apply {
-                        moveTo(cx - u * .105f, y + u * .115f)
-                        lineTo(cx - u * .073f, y - u * .135f)
-                        lineTo(cx + u * .073f, y - u * .135f)
-                        lineTo(cx + u * .105f, y + u * .115f)
-                        close()
-                    }
-                    drawPath(armor, Brush.linearGradient(listOf(Color(0xFFE2F1F8), Color(0xFF718DA5), Color(0xFF243D59))))
-                    drawPath(armor, Color(0xFFB4E6F8), style = Stroke(u * .012f))
-                    drawRoundRect(
-                        Brush.linearGradient(listOf(Color(0xFF12D8FF), Color(0xFF0787D5), Color(0xFF064C91))),
-                        Offset(cx - u * .055f, y - u * .105f), Size(u * .11f, u * .205f),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(u * .012f)
-                    )
-                    drawRoundRect(
-                        Color(0xFF8FEFFF), Offset(cx - u * .055f, y - u * .105f),
-                        Size(u * .11f, u * .205f),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(u * .012f),
-                        style = Stroke(u * .007f)
-                    )
-                }
-            }
-        }
-
-        // Central plasma chamber and concentric glass lenses.
-        drawCircle(
-            Brush.radialGradient(
-                listOf(Color(0xFFFFFFFF), Color(0xFFBDFBFF), Color(0xFF39DFFF), Color(0xFF087FCB), Color(0xFF04172C)),
-                center, u * .46f
-            ), u * .445f, center
-        )
-        drawCircle(Color(0xFFD5FFFF).copy(alpha = .78f), u * .385f, center, style = Stroke(u * .012f))
-        drawCircle(Color(0xFF45E5FF).copy(alpha = .8f), u * .335f, center, style = Stroke(u * .009f))
-        drawCircle(Color(0xFFB8F8FF).copy(alpha = .55f), u * .285f, center, style = Stroke(u * .006f))
-
-        // Icon's distinctive heavy V-shaped gunmetal bridge.
-        val vFrame = Path().apply {
-            moveTo(cx - u * .43f, cy - u * .205f)
-            lineTo(cx - u * .315f, cy - u * .205f)
-            lineTo(cx, cy + u * .315f)
-            lineTo(cx + u * .315f, cy - u * .205f)
-            lineTo(cx + u * .43f, cy - u * .205f)
-            lineTo(cx + u * .035f, cy + u * .405f)
-            lineTo(cx - u * .035f, cy + u * .405f)
-            close()
-        }
-        drawPath(vFrame, Brush.linearGradient(listOf(Color(0xFFB5D0E0), Color(0xFF172B42), Color(0xFF66839A), Color(0xFF0B1C31))))
-        drawPath(vFrame, Color(0xFF9EDBEE), style = Stroke(u * .012f))
-
-        // Central inverted triangular emitter with a beveled luminous rim.
-        val core = u * .285f * pulse * if (active) 1.045f else 1f
-        val outerTriangle = Path().apply {
-            moveTo(cx, cy + core * 1.18f)
-            lineTo(cx - core * 1.05f, cy - core * .82f)
-            lineTo(cx + core * 1.05f, cy - core * .82f)
-            close()
-        }
-        drawPath(outerTriangle, Brush.linearGradient(listOf(Color(0xFFEFFFFF), Color(0xFF38DFFF), Color(0xFF0878CB))))
-        val innerTriangle = Path().apply {
-            moveTo(cx, cy + core * .88f)
-            lineTo(cx - core * .79f, cy - core * .62f)
-            lineTo(cx + core * .79f, cy - core * .62f)
-            close()
-        }
-        drawPath(innerTriangle, Brush.linearGradient(listOf(Color(0xFF00DFFF), Color(0xFF087ACB), Color(0xFF062A55))))
-        drawPath(innerTriangle, Color(0xFFC7FBFF), style = Stroke(u * .009f))
-
-        // Specular edges and blue light accents.
-        drawLine(Color.White.copy(alpha = .92f), Offset(cx, cy + core * 1.18f), Offset(cx - core * 1.05f, cy - core * .82f), u * .014f)
-        drawLine(Color(0xFFB9F8FF), Offset(cx - core * 1.05f, cy - core * .82f), Offset(cx + core * 1.05f, cy - core * .82f), u * .014f)
-        drawLine(Color.White.copy(alpha = .88f), Offset(cx + core * 1.05f, cy - core * .82f), Offset(cx, cy + core * 1.18f), u * .014f)
     }
 }
 
@@ -790,7 +675,7 @@ private suspend fun sendToGemini(
                 .callTimeout(120, TimeUnit.SECONDS)
                 .retryOnConnectionFailure(true)
                 .build()
-            val modelFallbacks = listOf("gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite")
+            val modelFallbacks = listOf("gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash")
             var resultText: String? = null
             var lastError: String? = null
             for (model in modelFallbacks) {
