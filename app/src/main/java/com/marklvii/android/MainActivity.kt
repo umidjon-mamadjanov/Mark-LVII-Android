@@ -244,7 +244,9 @@ private fun MarkLVIIApp(
     val scope = rememberCoroutineScope()
     val keyStore = remember { ApiKeyStore(context) }
     var apiKey by remember { mutableStateOf(keyStore.read()) }
+    var elevenLabsKey by remember { mutableStateOf(keyStore.readElevenLabs()) }
     var showKeyDialog by remember { mutableStateOf(false) }
+    var showApiGuide by remember { mutableStateOf(false) }
     var showApps by remember { mutableStateOf(false) }
     var darkMode by remember { mutableStateOf(context.getSharedPreferences("mark_lvii", Context.MODE_PRIVATE).getBoolean("dark_mode", true)) }
     var updateInfo by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -272,6 +274,9 @@ private fun MarkLVIIApp(
     }
     SideEffect { applyTheme(darkMode, false) }
 
+    LaunchedEffect(Unit) {
+        if (apiKey.isBlank() || elevenLabsKey.isBlank()) showKeyDialog = true
+    }
 
     val currentApiKey by rememberUpdatedState(apiKey)
 
@@ -408,19 +413,62 @@ private fun MarkLVIIApp(
     }
 
     if (showKeyDialog) {
-        var draft by remember { mutableStateOf(apiKey) }
+        var geminiDraft by remember { mutableStateOf(apiKey) }
+        var elevenDraft by remember { mutableStateOf(elevenLabsKey) }
+        var showGemini by remember { mutableStateOf(false) }
+        var showEleven by remember { mutableStateOf(false) }
         AlertDialog(
-            onDismissRequest = { showKeyDialog = false },
-            title = { Text("Gemini API Key", color = CYAN2) },
+            onDismissRequest = { if (apiKey.isNotBlank() && elevenLabsKey.isNotBlank()) showKeyDialog = false },
+            title = { Text("AI & VOICE API KEYS", color = CYAN2) },
             text = {
-                Column {
-                    Text("Key is encrypted with Android Keystore on this device.", color = MUTED, fontSize = 12.sp)
+                Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
+                    Text("Enter your own API keys. They are encrypted on this device with Android Keystore.", color = MUTED, fontSize = 12.sp)
+                    Spacer(Modifier.height(12.dp))
+                    Text("GOOGLE AI STUDIO / GEMINI", color = CYAN2, fontSize = 10.sp, letterSpacing = 1.sp)
+                    OutlinedTextField(value = geminiDraft, onValueChange = { geminiDraft = it }, label = { Text("Gemini API Key") }, singleLine = true, visualTransformation = if (showGemini) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation())
+                    TextButton(onClick = { showApiGuide = true }) { Text("How to get a Gemini key") }
                     Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(value = draft, onValueChange = { draft = it }, label = { Text("API key") }, singleLine = true)
+                    Text("ELEVENLABS / TTS + STT", color = CYAN2, fontSize = 10.sp, letterSpacing = 1.sp)
+                    OutlinedTextField(value = elevenDraft, onValueChange = { elevenDraft = it }, label = { Text("ElevenLabs API Key") }, singleLine = true, visualTransformation = if (showEleven) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation())
+                    TextButton(onClick = { showApiGuide = true }) { Text("How to get an ElevenLabs key") }
+                    Text("You can change or clear either key later in Settings. API usage may consume your provider quota or incur charges.", color = MUTED, fontSize = 11.sp)
                 }
             },
-            confirmButton = { TextButton(onClick = { apiKey = draft.trim(); keyStore.save(apiKey); showKeyDialog = false }) { Text("SAVE") } },
-            dismissButton = { TextButton(onClick = { showKeyDialog = false }) { Text("CANCEL") } },
+            confirmButton = {
+                TextButton(onClick = {
+                    apiKey = geminiDraft.trim()
+                    elevenLabsKey = elevenDraft.trim()
+                    keyStore.save(apiKey)
+                    keyStore.saveElevenLabs(elevenLabsKey)
+                    showKeyDialog = false
+                }) { Text("SAVE KEYS") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showApiGuide = true }) { Text("GUIDE") }
+            },
+            containerColor = PANEL
+        )
+    }
+
+    if (showApiGuide) {
+        AlertDialog(
+            onDismissRequest = { showApiGuide = false },
+            title = { Text("API SETUP GUIDE", color = CYAN2) },
+            text = {
+                Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
+                    Text("GOOGLE AI STUDIO", color = CYAN2, fontWeight = FontWeight.Bold)
+                    Text("1. Open aistudio.google.com.\n2. Sign in to your Google account.\n3. Open the API keys section.\n4. Create an API key and copy it.\n5. Return to MARK LVII and paste it into the Gemini field.", color = Color.White, fontSize = 12.sp)
+                    TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://aistudio.google.com/app/apikey"))) }) { Text("OPEN GOOGLE AI STUDIO") }
+                    Spacer(Modifier.height(12.dp))
+                    Text("ELEVENLABS", color = CYAN2, fontWeight = FontWeight.Bold)
+                    Text("1. Open elevenlabs.io and sign in or create an account.\n2. Open your profile/settings and find API Keys.\n3. Create a key. If permissions can be limited, enable only the speech features MARK LVII needs.\n4. Copy the key and paste it into the ElevenLabs field.\n5. Check your plan, quota and usage limits before using TTS or STT.", color = Color.White, fontSize = 12.sp)
+                    TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://elevenlabs.io/app/settings/api-keys"))) }) { Text("OPEN ELEVENLABS API KEYS") }
+                    Spacer(Modifier.height(10.dp))
+                    Text("SECURITY", color = ORANGE, fontWeight = FontWeight.Bold)
+                    Text("Never send API keys to anyone or post them in screenshots, chats, GitHub, or support messages. MARK LVII stores them encrypted locally, but a key used by an app is not completely immune to extraction. Revoke a key in its provider dashboard if you think it was exposed.", color = MUTED, fontSize = 11.sp)
+                }
+            },
+            confirmButton = { TextButton(onClick = { showApiGuide = false }) { Text("CLOSE") } },
             containerColor = PANEL
         )
     }
@@ -842,6 +890,7 @@ private suspend fun sendToGemini(
 private class ApiKeyStore(context: Context) {
     private val prefs = context.getSharedPreferences("mark_lvii_secure", Context.MODE_PRIVATE)
     private val alias = "mark_lvii_gemini_aes"
+    private val elevenAlias = "mark_lvii_elevenlabs_aes"
     private fun key(): SecretKey {
         val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey(alias, null) as? SecretKey)?.let { return it }
@@ -850,19 +899,31 @@ private class ApiKeyStore(context: Context) {
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
         return generator.generateKey()
     }
-    fun save(value: String) {
-        if (value.isBlank()) { prefs.edit().remove("cipher").remove("iv").apply(); return }
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key())
-        val encrypted = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
-        prefs.edit().putString("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
-            .putString("cipher", Base64.encodeToString(encrypted, Base64.NO_WRAP)).apply()
+    private fun keyFor(keyAlias: String): SecretKey {
+        val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(keyAlias, null) as? SecretKey)?.let { return it }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(KeyGenParameterSpec.Builder(keyAlias, KeyGenParameterSpec.PURPOSE_ENCRYPT or KeyGenParameterSpec.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
+        return generator.generateKey()
     }
-    fun read(): String = try {
-        val iv = Base64.decode(prefs.getString("iv", null), Base64.NO_WRAP)
-        val data = Base64.decode(prefs.getString("cipher", null), Base64.NO_WRAP)
+    private fun saveValue(value: String, prefix: String, keyAlias: String) {
+        if (value.isBlank()) { prefs.edit().remove("${prefix}_cipher").remove("${prefix}_iv").apply(); return }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
+        cipher.init(Cipher.ENCRYPT_MODE, keyFor(keyAlias))
+        val encrypted = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+        prefs.edit().putString("${prefix}_iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+            .putString("${prefix}_cipher", Base64.encodeToString(encrypted, Base64.NO_WRAP)).apply()
+    }
+    private fun readValue(prefix: String, keyAlias: String): String = try {
+        val iv = Base64.decode(prefs.getString("${prefix}_iv", null), Base64.NO_WRAP)
+        val data = Base64.decode(prefs.getString("${prefix}_cipher", null), Base64.NO_WRAP)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, keyFor(keyAlias), GCMParameterSpec(128, iv))
         String(cipher.doFinal(data), Charsets.UTF_8)
     } catch (_: Exception) { "" }
+    fun save(value: String) = saveValue(value, "gemini", alias)
+    fun read(): String = readValue("gemini", alias)
+    fun saveElevenLabs(value: String) = saveValue(value, "elevenlabs", elevenAlias)
+    fun readElevenLabs(): String = readValue("elevenlabs", elevenAlias)
 }
