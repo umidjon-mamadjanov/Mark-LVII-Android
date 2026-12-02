@@ -546,12 +546,19 @@ private fun ArcReactor(modifier: Modifier, active: Boolean) {
             )
         }
         // Reuse the exact launcher artwork so the in-app reactor and app icon cannot drift apart.
-        Image(
-            painter = painterResource(id = R.mipmap.ic_launcher),
-            contentDescription = "MARK LVII Arc Reactor",
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxHeight().aspectRatio(1f)
-        )
+        Box(
+            Modifier.fillMaxHeight().aspectRatio(1f)
+                .clip(RoundedCornerShape(22.dp))
+                .background(Color(0xFF050B18)),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.ic_launcher_foreground),
+                contentDescription = "MARK LVII Arc Reactor",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
     }
 }
 
