@@ -329,7 +329,7 @@ private fun MarkLVIIApp(
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 10.dp)) {
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                MetricCard("APP CPU", status.cpu?.let { String.format(Locale.US, "%.1f%%", it) } ?: "—", Modifier.weight(1f))
+                MetricCard("CPU", status.cpu?.let { String.format(Locale.US, "%.1f%%", it) } ?: "—", Modifier.weight(1f))
                 MetricCard("MEMORY", status.memory?.let { "${it.toInt()}%" } ?: "N/A", Modifier.weight(1f))
                 MetricCard("BATTERY", status.battery?.let { "$it%" } ?: "N/A", Modifier.weight(1f))
             }
