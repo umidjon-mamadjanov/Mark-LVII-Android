@@ -87,8 +87,8 @@ internal fun detectLanguageCode(text: String): String? {
     val words = value.split(Regex("[^\\p{L}ʻʼ’‘]+")).filter { it.isNotBlank() }
     if (words.isEmpty()) return null
 
-    val cyrillic = value.count { it in '\u0400'..'\u04FF' }
-    val latin = value.count { it in 'a'..'z' || it in '\u00C0'..'\u024F' }
+    val cyrillic = value.count { it.code in 0x0400..0x04FF }
+    val latin = value.count { it in 'a'..'z' || it.code in 0x00C0..0x024F }
     val scriptTotal = (cyrillic + latin).coerceAtLeast(1)
 
     val russianWords = setOf(
