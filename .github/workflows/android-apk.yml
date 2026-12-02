@@ -2,7 +2,7 @@ name: Build MARK LVII APK
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, feature/1.2.0-professional-ui ]
   workflow_dispatch:
 
 permissions:
