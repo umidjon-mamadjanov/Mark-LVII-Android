@@ -426,7 +426,7 @@ private fun MarkLVIIApp(
             title = { Text("AI & VOICE API KEYS", color = CYAN2) },
             text = {
                 Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
-                    Text("Enter your own API keys. They are encrypted on this device with Android Keystore.", color = MUTED, fontSize = 12.sp)
+                    Text("Enter either key now, both keys, or skip setup and add them later in Settings. Keys are encrypted on this device with Android Keystore.", color = MUTED, fontSize = 12.sp)
                     Spacer(Modifier.height(12.dp))
                     Text("GOOGLE AI STUDIO / GEMINI", color = CYAN2, fontSize = 10.sp, letterSpacing = 1.sp)
                     OutlinedTextField(value = geminiDraft, onValueChange = { geminiDraft = it }, label = { Text("Gemini API Key") }, singleLine = true, visualTransformation = if (showGemini) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation())
@@ -449,7 +449,14 @@ private fun MarkLVIIApp(
                 }) { Text("SAVE KEYS") }
             },
             dismissButton = {
-                TextButton(onClick = { showApiGuide = true }) { Text("GUIDE") }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { showApiGuide = true }) { Text("GUIDE") }
+                    TextButton(onClick = {
+                        context.getSharedPreferences("mark_lvii", Context.MODE_PRIVATE)
+                            .edit().putBoolean("api_setup_completed", true).apply()
+                        showKeyDialog = false
+                    }) { Text("SKIP FOR NOW") }
+                }
             },
             containerColor = PANEL
         )
