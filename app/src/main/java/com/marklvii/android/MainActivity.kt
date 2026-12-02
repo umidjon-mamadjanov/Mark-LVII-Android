@@ -247,6 +247,8 @@ private fun MarkLVIIApp(
     var elevenLabsKey by remember { mutableStateOf(keyStore.readElevenLabs()) }
     var showKeyDialog by remember { mutableStateOf(false) }
     var showApiGuide by remember { mutableStateOf(false) }
+    var apiValidation by remember { mutableStateOf<String?>(null) }
+    var validatingKeys by remember { mutableStateOf(false) }
     var showApps by remember { mutableStateOf(false) }
     var darkMode by remember { mutableStateOf(context.getSharedPreferences("mark_lvii", Context.MODE_PRIVATE).getBoolean("dark_mode", true)) }
     var updateInfo by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -276,7 +278,7 @@ private fun MarkLVIIApp(
 
     LaunchedEffect(Unit) {
         val prefs = context.getSharedPreferences("mark_lvii", Context.MODE_PRIVATE)
-        if (!prefs.getBoolean("api_setup_completed", false)) showKeyDialog = true
+        if (apiKey.isBlank() || elevenLabsKey.isBlank()) showKeyDialog = true
     }
 
     val currentApiKey by rememberUpdatedState(apiKey)
@@ -420,13 +422,12 @@ private fun MarkLVIIApp(
         var showEleven by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = {
-                context.getSharedPreferences("mark_lvii", Context.MODE_PRIVATE).edit().putBoolean("api_setup_completed", true).apply()
-                showKeyDialog = false
+                if (apiKey.isNotBlank() && elevenLabsKey.isNotBlank()) showKeyDialog = false
             },
             title = { Text("AI & VOICE API KEYS", color = CYAN2) },
             text = {
                 Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
-                    Text("Enter either key now, both keys, or skip setup and add them later in Settings. Keys are encrypted on this device with Android Keystore.", color = MUTED, fontSize = 12.sp)
+                    Text("Both API keys are required. MARK LVII verifies each key before saving. Keys are encrypted on this device with Android Keystore.", color = MUTED, fontSize = 12.sp)
                     Spacer(Modifier.height(12.dp))
                     Text("GOOGLE AI STUDIO / GEMINI", color = CYAN2, fontSize = 10.sp, letterSpacing = 1.sp)
                     OutlinedTextField(value = geminiDraft, onValueChange = { geminiDraft = it }, label = { Text("Gemini API Key") }, singleLine = true, visualTransformation = if (showGemini) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation())
@@ -435,29 +436,28 @@ private fun MarkLVIIApp(
                     Text("ELEVENLABS / TTS + STT", color = CYAN2, fontSize = 10.sp, letterSpacing = 1.sp)
                     OutlinedTextField(value = elevenDraft, onValueChange = { elevenDraft = it }, label = { Text("ElevenLabs API Key") }, singleLine = true, visualTransformation = if (showEleven) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation())
                     TextButton(onClick = { showApiGuide = true }) { Text("How to get an ElevenLabs key") }
-                    Text("You can change or clear either key later in Settings. API usage may consume your provider quota or incur charges.", color = MUTED, fontSize = 11.sp)
+                    Text("Both keys are required. You can replace them later in Settings. API usage is subject to provider limits and may incur charges.", color = MUTED, fontSize = 11.sp)
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    apiKey = geminiDraft.trim()
-                    elevenLabsKey = elevenDraft.trim()
-                    keyStore.save(apiKey)
-                    keyStore.saveElevenLabs(elevenLabsKey)
-                    context.getSharedPreferences("mark_lvii", Context.MODE_PRIVATE).edit().putBoolean("api_setup_completed", true).apply()
-                    showKeyDialog = false
-                }) { Text("SAVE KEYS") }
+                TextButton(enabled = !validatingKeys && geminiDraft.isNotBlank() && elevenDraft.isNotBlank(), onClick = {
+                    scope.launch {
+                        validatingKeys = true
+                        apiValidation = null
+                        val result = validateProviderKeys(geminiDraft.trim(), elevenDraft.trim())
+                        validatingKeys = false
+                        if (result == null) {
+                            apiKey = geminiDraft.trim()
+                            elevenLabsKey = elevenDraft.trim()
+                            keyStore.save(apiKey)
+                            keyStore.saveElevenLabs(elevenLabsKey)
+                            context.getSharedPreferences("mark_lvii", Context.MODE_PRIVATE).edit().putBoolean("api_setup_completed", true).apply()
+                            showKeyDialog = false
+                        } else apiValidation = result
+                    }
+                }) { Text(if (validatingKeys) "VERIFYING…" else "VERIFY & SAVE") }
             },
-            dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = { showApiGuide = true }) { Text("GUIDE") }
-                    TextButton(onClick = {
-                        context.getSharedPreferences("mark_lvii", Context.MODE_PRIVATE)
-                            .edit().putBoolean("api_setup_completed", true).apply()
-                        showKeyDialog = false
-                    }) { Text("SKIP FOR NOW") }
-                }
-            },
+            dismissButton = { TextButton(onClick = { showApiGuide = true }) { Text("API GUIDE") } },
             containerColor = PANEL
         )
     }
@@ -897,6 +897,26 @@ private suspend fun sendToGemini(
     } catch (e: Exception) {
         onError("AI request failed: ${e.message ?: "unknown error"}")
     } finally { setBusy(false) }
+}
+
+private suspend fun validateProviderKeys(geminiKey: String, elevenLabsKey: String): String? {
+    if (geminiKey.isBlank() || elevenLabsKey.isBlank()) return "Both API keys are required."
+    return withContext(Dispatchers.IO) {
+        val client = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).callTimeout(25, TimeUnit.SECONDS).build()
+        try {
+            val gemini = Request.Builder().url("https://generativelanguage.googleapis.com/v1beta/models").header("x-goog-api-key", geminiKey).get().build()
+            client.newCall(gemini).execute().use { response ->
+                if (!response.isSuccessful) return@withContext "Google AI Studio key verification failed (HTTP " + response.code + "). Check the key and its API access."
+            }
+            val eleven = Request.Builder().url("https://api.elevenlabs.io/v1/user").header("xi-api-key", elevenLabsKey).get().build()
+            client.newCall(eleven).execute().use { response ->
+                if (!response.isSuccessful) return@withContext "ElevenLabs key verification failed (HTTP " + response.code + "). Check the key and its permissions."
+            }
+            null
+        } catch (_: java.net.UnknownHostException) { "No internet connection. Connect and verify both API keys." }
+          catch (_: java.net.SocketTimeoutException) { "API verification timed out. Try again." }
+          catch (e: Exception) { "Could not verify API keys: " + (e.localizedMessage ?: "network error") }
+    }
 }
 
 private class ApiKeyStore(context: Context) {
