@@ -79,7 +79,6 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
@@ -251,6 +250,7 @@ private fun MarkLVIIApp(
         ChatLine("SYSTEM", "MARK LVII native interface initialized."),
         ChatLine("SYSTEM", "Android services ready. Awaiting command.")
     ) }
+    val chatScrollState = rememberScrollState()
     val apps = remember { mutableStateListOf<InstalledApp>() }
     fun applyTheme(dark: Boolean, persist: Boolean = true) {
         darkMode = dark
@@ -293,6 +293,9 @@ private fun MarkLVIIApp(
     LaunchedEffect(Unit) {
         while (true) { status = readDeviceStatus(context); delay(2500) }
     }
+    LaunchedEffect(messages.size) {
+        chatScrollState.animateScrollTo(chatScrollState.maxValue)
+    }
 
     Column(
         Modifier.fillMaxSize().background(BG).statusBarsPadding().navigationBarsPadding()
@@ -319,7 +322,7 @@ private fun MarkLVIIApp(
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 10.dp)) {
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                MetricCard("CPU", status.cpu?.let { "${it.toInt()}%" } ?: "N/A", Modifier.weight(1f))
+                MetricCard("APP CPU", status.cpu?.let { String.format(Locale.US, "%.1f%%", it) } ?: "—", Modifier.weight(1f))
                 MetricCard("MEMORY", status.memory?.let { "${it.toInt()}%" } ?: "N/A", Modifier.weight(1f))
                 MetricCard("BATTERY", status.battery?.let { "$it%" } ?: "N/A", Modifier.weight(1f))
             }
@@ -342,8 +345,8 @@ private fun MarkLVIIApp(
             Spacer(Modifier.height(5.dp))
             Card(colors = CardDefaults.cardColors(containerColor = PANEL), shape = RoundedCornerShape(16.dp),
                 border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF153B4C))) {
-                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                    messages.takeLast(12).forEach { line ->
+                Column(Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(chatScrollState).padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    messages.takeLast(30).forEach { line ->
                         val isError = line.who == "SYSTEM" && (line.text.contains("failed", true) || line.text.contains("unavailable", true) || line.text.contains("HTTP", true))
                         Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (isError) Icon(Icons.Outlined.ErrorOutline, contentDescription = "Error", tint = ORANGE, modifier = Modifier.size(16.dp))
@@ -521,6 +524,11 @@ private fun ArcReactor(modifier: Modifier, active: Boolean) {
         infiniteRepeatable(tween(1700, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "reactorGlow"
     )
+    val rotation by transition.animateFloat(
+        0f, 360f,
+        infiniteRepeatable(tween(if (active) 2200 else 7200, easing = LinearEasing)),
+        label = "reactorRotation"
+    )
     Box(modifier, contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val radius = minOf(size.width, size.height) * .47f
@@ -544,6 +552,25 @@ private fun ArcReactor(modifier: Modifier, active: Boolean) {
                 center,
                 style = Stroke(radius * .018f)
             )
+            val ringRadius = radius * .79f
+            drawArc(
+                color = CYAN2.copy(alpha = .82f * glow),
+                startAngle = rotation,
+                sweepAngle = 76f,
+                useCenter = false,
+                topLeft = Offset(center.x - ringRadius, center.y - ringRadius),
+                size = Size(ringRadius * 2f, ringRadius * 2f),
+                style = Stroke(width = (size.minDimension * .012f).coerceAtLeast(2.dp.toPx()), cap = StrokeCap.Round)
+            )
+            drawArc(
+                color = Color(0xFF168BFF).copy(alpha = .72f * glow),
+                startAngle = -rotation * 1.35f,
+                sweepAngle = 42f,
+                useCenter = false,
+                topLeft = Offset(center.x - ringRadius * .91f, center.y - ringRadius * .91f),
+                size = Size(ringRadius * 1.82f, ringRadius * 1.82f),
+                style = Stroke(width = (size.minDimension * .008f).coerceAtLeast(1.5.dp.toPx()), cap = StrokeCap.Round)
+            )
         }
         // Reuse the exact launcher artwork so the in-app reactor and app icon cannot drift apart.
         Box(
@@ -563,6 +590,27 @@ private fun ArcReactor(modifier: Modifier, active: Boolean) {
 }
 
 data class DeviceStatus(val cpu: Float?, val memory: Float?, val battery: Int?)
+
+private object AppCpuSampler {
+    private var previousCpuMs: Long? = null
+    private var previousWallMs: Long? = null
+
+    @Synchronized
+    fun samplePercent(): Float? {
+        val cpuNow = android.os.Process.getElapsedCpuTime()
+        val wallNow = android.os.SystemClock.elapsedRealtime()
+        val cpuBefore = previousCpuMs
+        val wallBefore = previousWallMs
+        previousCpuMs = cpuNow
+        previousWallMs = wallNow
+        if (cpuBefore == null || wallBefore == null) return null
+        val wallDelta = wallNow - wallBefore
+        val cpuDelta = cpuNow - cpuBefore
+        if (wallDelta <= 0L || cpuDelta < 0L) return null
+        return (cpuDelta.toFloat() / wallDelta.toFloat() * 100f).coerceIn(0f, 100f)
+    }
+}
+
 private fun readDeviceStatus(context: Context): DeviceStatus {
     val memory = try {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
@@ -575,22 +623,9 @@ private fun readDeviceStatus(context: Context): DeviceStatus {
         val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
         if (level >= 0 && scale > 0) (level * 100 / scale) else null
     } catch (_: Exception) { null }
-    val cpu = try {
-        val first = readCpuTicks()
-        Thread.sleep(80)
-        val second = readCpuTicks()
-        if (first != null && second != null) {
-            val total = second.first - first.first; val idle = second.second - first.second
-            if (total > 0) (100f * (1f - idle.toFloat() / total)).coerceIn(0f,100f) else null
-        } else null
-    } catch (_: Exception) { null }
+    val cpu = try { AppCpuSampler.samplePercent() } catch (_: Exception) { null }
     return DeviceStatus(cpu, memory, battery)
 }
-private fun readCpuTicks(): Pair<Long,Long>? = try {
-    val fields = File("/proc/stat").readLines().first().trim().split(Regex("\\s+")).drop(1).map { it.toLong() }
-    val idle = fields[3] + (fields.getOrNull(4) ?: 0L)
-    Pair(fields.sum(), idle)
-} catch (_: Exception) { null }
 
 private fun getLaunchableApps(context: Context): List<InstalledApp> {
     val pm = context.packageManager
