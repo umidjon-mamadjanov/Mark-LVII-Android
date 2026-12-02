@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
+import android.media.MediaPlayer
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
@@ -70,6 +71,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -110,6 +112,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var speechRecognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private var elevenLabsPlayer: MediaPlayer? = null
     private var detectedSpeechLocale: String? = null
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startListening()
@@ -197,10 +200,54 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun stopVoice() {
         speechRecognizer?.cancel()
         tts?.stop()
+        elevenLabsPlayer?.runCatching { stop(); release() }
+        elevenLabsPlayer = null
         NativeEvents.onVoiceState?.invoke("STANDBY")
     }
 
     private fun speak(text: String) {
+        val key = ApiKeyStore(this).readElevenLabs()
+        if (key.isBlank()) {
+            speakWithAndroid(text)
+            return
+        }
+        lifecycleScope.launch {
+            try {
+                val audio = ElevenLabsVoice.synthesize(
+                    apiKey = key,
+                    text = text,
+                    voiceId = getSharedPreferences("mark_lvii", Context.MODE_PRIVATE)
+                        .getString("elevenlabs_voice_id", ElevenLabsVoice.DEFAULT_VOICE_ID)
+                        ?: ElevenLabsVoice.DEFAULT_VOICE_ID
+                )
+                val audioFile = withContext(Dispatchers.IO) {
+                    File(cacheDir, "marklvii_voice_${System.currentTimeMillis()}.mp3").apply { writeBytes(audio) }
+                }
+                elevenLabsPlayer?.runCatching { stop(); release() }
+                elevenLabsPlayer = MediaPlayer().apply {
+                    setDataSource(audioFile.absolutePath)
+                    setOnPreparedListener { player -> player.start() }
+                    setOnCompletionListener { player ->
+                        player.release()
+                        if (elevenLabsPlayer === player) elevenLabsPlayer = null
+                        audioFile.delete()
+                    }
+                    setOnErrorListener { player, _, _ ->
+                        player.release()
+                        if (elevenLabsPlayer === player) elevenLabsPlayer = null
+                        audioFile.delete()
+                        speakWithAndroid(text)
+                        true
+                    }
+                    prepareAsync()
+                }
+            } catch (_: Exception) {
+                speakWithAndroid(text)
+            }
+        }
+    }
+
+    private fun speakWithAndroid(text: String) {
         val engine = tts ?: return
         if (!ttsReady) return
         val locale = detectedSpeechLocale?.let { Locale.forLanguageTag(it) } ?: guessLocale(text)
@@ -223,6 +270,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     override fun onInit(status: Int) { ttsReady = status == TextToSpeech.SUCCESS }
     override fun onDestroy() {
         speechRecognizer?.destroy()
+        elevenLabsPlayer?.runCatching { stop(); release() }
+        elevenLabsPlayer = null
         tts?.stop(); tts?.shutdown()
         super.onDestroy()
     }
