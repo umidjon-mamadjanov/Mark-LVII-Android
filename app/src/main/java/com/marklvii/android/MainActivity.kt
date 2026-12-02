@@ -55,6 +55,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
@@ -80,6 +81,12 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.io.File
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.provider.Settings
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -345,8 +352,8 @@ private fun MarkLVIIApp(
             Spacer(Modifier.height(5.dp))
             Card(colors = CardDefaults.cardColors(containerColor = PANEL), shape = RoundedCornerShape(16.dp),
                 border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF153B4C))) {
-                Column(Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(chatScrollState).padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                    messages.takeLast(30).forEach { line ->
+                Column(Modifier.fillMaxWidth().heightIn(min = 84.dp, max = 230.dp).verticalScroll(chatScrollState).padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    messages.takeLast(24).forEach { line ->
                         val isError = line.who == "SYSTEM" && (line.text.contains("failed", true) || line.text.contains("unavailable", true) || line.text.contains("HTTP", true))
                         Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (isError) Icon(Icons.Outlined.ErrorOutline, contentDescription = "Error", tint = ORANGE, modifier = Modifier.size(16.dp))
@@ -529,6 +536,9 @@ private fun ArcReactor(modifier: Modifier, active: Boolean) {
         infiniteRepeatable(tween(if (active) 2200 else 7200, easing = LinearEasing)),
         label = "reactorRotation"
     )
+    val coreScale by transition.animateFloat(0.96f, 1.035f,
+        infiniteRepeatable(tween(if (active) 650 else 1500, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "reactorCorePulse")
     Box(modifier, contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val radius = minOf(size.width, size.height) * .47f
@@ -583,7 +593,11 @@ private fun ArcReactor(modifier: Modifier, active: Boolean) {
                 painter = painterResource(id = R.drawable.ic_launcher_foreground),
                 contentDescription = "MARK LVII Arc Reactor",
                 contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize().graphicsLayer {
+                    scaleX = coreScale
+                    scaleY = coreScale
+                    alpha = 0.92f + (glow * 0.08f)
+                }
             )
         }
     }
@@ -592,22 +606,27 @@ private fun ArcReactor(modifier: Modifier, active: Boolean) {
 data class DeviceStatus(val cpu: Float?, val memory: Float?, val battery: Int?)
 
 private object AppCpuSampler {
-    private var previousCpuMs: Long? = null
-    private var previousWallMs: Long? = null
+    private var previousTotal: Long? = null
+    private var previousIdle: Long? = null
 
     @Synchronized
     fun samplePercent(): Float? {
-        val cpuNow = android.os.Process.getElapsedCpuTime()
-        val wallNow = android.os.SystemClock.elapsedRealtime()
-        val cpuBefore = previousCpuMs
-        val wallBefore = previousWallMs
-        previousCpuMs = cpuNow
-        previousWallMs = wallNow
-        if (cpuBefore == null || wallBefore == null) return null
-        val wallDelta = wallNow - wallBefore
-        val cpuDelta = cpuNow - cpuBefore
-        if (wallDelta <= 0L || cpuDelta < 0L) return null
-        return (cpuDelta.toFloat() / wallDelta.toFloat() * 100f).coerceIn(0f, 100f)
+        val fields = File("/proc/stat").bufferedReader().use { it.readLine() }
+            .trim().split(Regex("\\s+"))
+        if (fields.firstOrNull() != "cpu" || fields.size < 5) return null
+        val values = fields.drop(1).mapNotNull { it.toLongOrNull() }
+        if (values.size < 4) return null
+        val total = values.sum()
+        val idle = values[3] + (values.getOrNull(4) ?: 0L)
+        val oldTotal = previousTotal
+        val oldIdle = previousIdle
+        previousTotal = total
+        previousIdle = idle
+        if (oldTotal == null || oldIdle == null) return null
+        val totalDelta = total - oldTotal
+        val idleDelta = idle - oldIdle
+        if (totalDelta <= 0L) return null
+        return (((totalDelta - idleDelta).toFloat() / totalDelta) * 100f).coerceIn(0f, 100f)
     }
 }
 
@@ -649,6 +668,53 @@ private fun launchApp(context: Context, app: InstalledApp): Boolean {
 private fun runNativeCommand(context: Context, raw: String): String? {
     val text = raw.trim()
     val lower = text.lowercase()
+    fun openSettings(action: String, fallback: String = Settings.ACTION_SETTINGS): String =
+        try {
+            context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            "Opening the requested Android settings panel."
+        } catch (_: Exception) {
+            try {
+                context.startActivity(Intent(fallback).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                "Opening Android Settings."
+            } catch (_: Exception) { "This settings panel is not available on this device." }
+        }
+    fun batteryReport(): String {
+        val intent = context.registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+        val pct = if (level >= 0 && scale > 0) (level * 100 / scale) else -1
+        val plugged = intent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+        val state = if (plugged != 0) "charging" else "not charging"
+        return if (pct >= 0) "Battery is at $pct percent and is $state." else "Battery information is unavailable."
+    }
+    fun networkReport(): String {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val network = cm.activeNetwork ?: return "The device is currently offline."
+        val caps = cm.getNetworkCapabilities(network) ?: return "The device is currently offline."
+        val kind = when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobile data"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+            else -> "an active network"
+        }
+        return "Internet connection is active through $kind."
+    }
+    val now = Date()
+    if (listOf("what time", "time is it", "current time", "soat", "vaqt nechi", "soat nechchi", "soat nechi").any { lower.contains(it) }) {
+        return "The current time is " + SimpleDateFormat("HH:mm", Locale.getDefault()).format(now) + "."
+    }
+    if (listOf("what date", "today's date", "date today", "bugun sana", "bugungi sana", "sana nima").any { lower.contains(it) }) {
+        return "Today is " + SimpleDateFormat("EEEE, d MMMM yyyy", Locale.getDefault()).format(now) + "."
+    }
+    if (listOf("battery", "batareya", "zaryad", "charge level").any { lower.contains(it) }) return batteryReport()
+    if (listOf("internet", "network", "wi-fi status", "wifi status", "internet ishlayaptimi", "internet bormi", "tarmoq holati").any { lower.contains(it) }) return networkReport()
+    if (listOf("turn on wi-fi", "enable wi-fi", "wifi yoq", "wi-fi yoq", "wi-fi ni yoq", "wifi ni yoq", "internetni yoq").any { lower.contains(it) }) {
+        return openSettings(if (Build.VERSION.SDK_INT >= 29) Settings.Panel.ACTION_WIFI else Settings.ACTION_WIFI_SETTINGS, Settings.ACTION_WIFI_SETTINGS)
+    }
+    if (listOf("turn off wi-fi", "disable wi-fi", "wifi o'chir", "wifi ni o'chir", "wi-fi ni o'chir").any { lower.contains(it) }) {
+        return openSettings(Settings.ACTION_WIFI_SETTINGS)
+    }
+    if (listOf("bluetooth", "bluetooth sozlama").any { lower.contains(it) }) return openSettings(Settings.ACTION_BLUETOOTH_SETTINGS)
     fun open(uri: String): String? = try {
         context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         "Opening requested service."
