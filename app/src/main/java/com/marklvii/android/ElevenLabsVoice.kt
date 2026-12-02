@@ -85,28 +85,48 @@ internal object ElevenLabsVoice {
 internal fun detectLanguageCode(text: String): String? {
     val value = text.lowercase()
     val words = value.split(Regex("[^\\p{L}ʻʼ’‘]+")).filter { it.isNotBlank() }
-    val cyrillic = value.count { it in '\\u0400'..'\\u04FF' }
-    val latin = value.count { it in 'a'..'z' || it in '\\u00C0'..'\\u024F' }
+    if (words.isEmpty()) return null
 
-    val russianWords = setOf("и", "в", "не", "на", "что", "это", "как", "для", "с", "по", "привет", "спасибо", "пожалуйста", "можно", "будет", "если", "тогда", "почему")
+    val cyrillic = value.count { it in '\u0400'..'\u04FF' }
+    val latin = value.count { it in 'a'..'z' || it in '\u00C0'..'\u024F' }
+    val scriptTotal = (cyrillic + latin).coerceAtLeast(1)
+
+    val russianWords = setOf(
+        "и", "в", "не", "на", "что", "это", "как", "для", "с", "по",
+        "привет", "спасибо", "пожалуйста", "можно", "будет", "если",
+        "тогда", "почему", "когда", "сейчас", "хорошо", "нужно", "я", "ты", "вы"
+    )
     val uzbekWords = setOf(
         "salom", "assalomu", "alaykum", "men", "sen", "siz", "biz", "ular",
         "uchun", "qanday", "nima", "nega", "qachon", "bugun", "ertaga",
         "rahmat", "iltimos", "mumkin", "kerak", "emas", "haqida", "bilan",
         "yoki", "lekin", "shuning", "demak", "mana", "endi", "yaxshi",
         "tushunarli", "bo'ladi", "bo‘ladi", "qiladi", "qilyapman", "bor",
-        "yo'q", "yo‘q", "ham", "hamma", "mening", "sizning", "qayerda"
+        "yo'q", "yo‘q", "ham", "hamma", "mening", "sizning", "qayerda",
+        "qayerga", "qilamiz", "qiling", "bo'lgan", "bo‘lsa", "uchrashamiz"
     )
-    val russianCount = words.count { it in russianWords }
-    val uzbekCount = words.count { it in uzbekWords }
-    val hasUzbekLetters = value.any { it in listOf('ʻ', 'ʼ', '’', '‘', 'ғ', 'қ', 'ў', 'ҳ') }
+    val englishWords = setOf(
+        "the", "is", "are", "was", "were", "you", "your", "what", "how",
+        "why", "when", "where", "can", "could", "would", "should", "please",
+        "hello", "thanks", "thank", "this", "that", "with", "from", "have",
+        "has", "will", "not", "and", "but", "for", "about", "good", "yes"
+    )
 
-    // Russian script wins only when it is the dominant script, not for a single quoted word.
-    if (cyrillic >= 3 && cyrillic.toFloat() / (cyrillic + latin).coerceAtLeast(1) >= 0.28f) return "ru"
-    if (hasUzbekLetters || uzbekCount >= 2 || (uzbekCount == 1 && words.size <= 9)) return "uz"
+    val russianScore = words.count { it in russianWords } * 2 + cyrillic / 5
+    val uzbekScore = words.count { it in uzbekWords } * 2 +
+        if (value.any { it in listOf('ʻ', 'ʼ', '’', '‘', 'ғ', 'қ', 'ў', 'ҳ') }) 4 else 0
+    val englishScore = words.count { it in englishWords } * 2
 
-    // A Latin-script response with no Uzbek markers is most likely English.
-    // If the text contains substantial Cyrillic and Latin sections, do not force a language.
-    if (cyrillic > 0 && latin > 0 && cyrillic.toFloat() / (cyrillic + latin) < 0.28f) return null
-    return "en"
+    // Cyrillic-dominant answers are Russian; short Russian words inside Latin text do not override it.
+    val cyrillicRatio = cyrillic.toFloat() / scriptTotal
+    if (cyrillic >= 4 && cyrillicRatio >= 0.35f) return "ru"
+
+    // Do not force normalization for genuinely mixed-language sentences.
+    val scores = listOf("uz" to uzbekScore, "en" to englishScore, "ru" to russianScore)
+        .sortedByDescending { it.second }
+    val best = scores[0]
+    val second = scores.getOrNull(1)?.second ?: 0
+    if (best.second < 2 || best.second - second < 2) return null
+    if (best.first == "ru" && cyrillicRatio < 0.25f) return null
+    return best.first
 }
