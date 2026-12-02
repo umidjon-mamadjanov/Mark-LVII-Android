@@ -216,9 +216,18 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val audio = ElevenLabsVoice.synthesize(
                     apiKey = key,
                     text = text,
-                    voiceId = getSharedPreferences("mark_lvii", Context.MODE_PRIVATE)
-                        .getString("elevenlabs_voice_id", ElevenLabsVoice.DEFAULT_VOICE_ID)
+                    voiceId = run {
+                    val prefs = getSharedPreferences("mark_lvii", Context.MODE_PRIVATE)
+                    val preference = when (detectLanguageCode(text)) {
+                        "uz" -> "elevenlabs_voice_uz"
+                        "ru" -> "elevenlabs_voice_ru"
+                        "en" -> "elevenlabs_voice_en"
+                        else -> "elevenlabs_voice_default"
+                    }
+                    prefs.getString(preference, null)
+                        ?: prefs.getString("elevenlabs_voice_default", null)
                         ?: ElevenLabsVoice.DEFAULT_VOICE_ID
+                }
                 )
                 val audioFile = withContext(Dispatchers.IO) {
                     File(cacheDir, "marklvii_voice_${System.currentTimeMillis()}.mp3").apply { writeBytes(audio) }
