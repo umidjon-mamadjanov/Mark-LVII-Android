@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -29,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.weight
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
@@ -89,28 +92,31 @@ internal fun VoiceSettingsDialog(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(title, color = Color(0xFF72F3FF), fontSize = 13.sp)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.fillMaxWidth(0.52f)) {
-                    Text(currentName, color = Color.White, fontSize = 13.sp)
-                    Text(voices.firstOrNull { it.id == selected }?.labels?.let { labels ->
-                        listOfNotNull(labels["accent"], labels["gender"], labels["age"]).joinToString(" • ").ifBlank { null }
-                    } ?: "Select a voice from your ElevenLabs library", color = Color(0xFF7897A5), fontSize = 10.sp)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(currentName, color = Color.White, fontSize = 13.sp)
+                Text(voices.firstOrNull { it.id == selected }?.labels?.let { labels ->
+                    listOfNotNull(labels["accent"], labels["gender"], labels["age"]).joinToString(" • ").ifBlank { null }
+                } ?: "Select a voice from your ElevenLabs library", color = Color(0xFF7897A5), fontSize = 10.sp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = { expanded = true }) { Text("CHOOSE VOICE", color = Color(0xFF72F3FF), fontSize = 12.sp) }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = {
+                        saveVoice(language, selected)
+                        onPreview(sample)
+                    }) { Text("TEST", color = Color(0xFF38E6A5), fontSize = 12.sp) }
                 }
-                Column {
-                    TextButton(onClick = { expanded = true }) { Text("CHOOSE", color = Color(0xFF72F3FF)) }
-                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, modifier = Modifier.heightIn(max = 360.dp)) {
-                        voices.forEach { voice ->
-                            DropdownMenuItem(
-                                text = { Text(voice.name) },
-                                onClick = { saveVoice(language, voice.id); expanded = false }
-                            )
-                        }
+                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, modifier = Modifier.heightIn(max = 360.dp)) {
+                    voices.forEach { voice ->
+                        DropdownMenuItem(
+                            text = { Text(voice.name) },
+                            onClick = { saveVoice(language, voice.id); expanded = false }
+                        )
                     }
                 }
-                TextButton(onClick = {
-                    saveVoice(language, selected)
-                    onPreview(sample)
-                }) { Text("TEST", color = Color(0xFF38E6A5)) }
             }
         }
     }
@@ -119,7 +125,7 @@ internal fun VoiceSettingsDialog(
         onDismissRequest = onDismiss,
         title = { Text("VOICE SETTINGS", color = Color(0xFF72F3FF)) },
         text = {
-            Column(Modifier.heightIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Choose a separate ElevenLabs voice for each response language. Your choices are stored on this device.", color = Color(0xFF7897A5), fontSize = 12.sp)
                 if (loading) Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(color = Color(0xFF00DDF5), modifier = Modifier.height(22.dp))
