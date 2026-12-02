@@ -430,11 +430,15 @@ private fun MarkLVIIApp(
                     Text("Both API keys are required. MARK LVII verifies each key before saving. Keys are encrypted on this device with Android Keystore.", color = MUTED, fontSize = 12.sp)
                     Spacer(Modifier.height(12.dp))
                     Text("GOOGLE AI STUDIO / GEMINI", color = CYAN2, fontSize = 10.sp, letterSpacing = 1.sp)
-                    OutlinedTextField(value = geminiDraft, onValueChange = { geminiDraft = it }, label = { Text("Gemini API Key") }, singleLine = true, visualTransformation = if (showGemini) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation())
+                    OutlinedTextField(value = geminiDraft, onValueChange = { geminiDraft = it; apiValidation = null }, label = { Text("Gemini API Key") }, singleLine = true, visualTransformation = if (showGemini) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation())
                     TextButton(onClick = { showApiGuide = true }) { Text("How to get a Gemini key") }
                     Spacer(Modifier.height(8.dp))
                     Text("ELEVENLABS / TTS + STT", color = CYAN2, fontSize = 10.sp, letterSpacing = 1.sp)
-                    OutlinedTextField(value = elevenDraft, onValueChange = { elevenDraft = it }, label = { Text("ElevenLabs API Key") }, singleLine = true, visualTransformation = if (showEleven) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation())
+                    OutlinedTextField(value = elevenDraft, onValueChange = { elevenDraft = it; apiValidation = null }, label = { Text("ElevenLabs API Key") }, singleLine = true, visualTransformation = if (showEleven) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation())
+                    apiValidation?.let { error ->
+                        Spacer(Modifier.height(8.dp))
+                        Text(error, color = Color(0xFFFF8A70), fontSize = 12.sp, lineHeight = 17.sp)
+                    }
                     TextButton(onClick = { showApiGuide = true }) { Text("How to get an ElevenLabs key") }
                     Text("Both keys are required. You can replace them later in Settings. API usage is subject to provider limits and may incur charges.", color = MUTED, fontSize = 11.sp)
                 }
@@ -444,16 +448,25 @@ private fun MarkLVIIApp(
                     scope.launch {
                         validatingKeys = true
                         apiValidation = null
-                        val result = validateProviderKeys(geminiDraft.trim(), elevenDraft.trim())
-                        validatingKeys = false
-                        if (result == null) {
-                            apiKey = geminiDraft.trim()
-                            elevenLabsKey = elevenDraft.trim()
-                            keyStore.save(apiKey)
-                            keyStore.saveElevenLabs(elevenLabsKey)
-                            context.getSharedPreferences("mark_lvii", Context.MODE_PRIVATE).edit().putBoolean("api_setup_completed", true).apply()
-                            showKeyDialog = false
-                        } else apiValidation = result
+                        try {
+                            val result = validateProviderKeys(geminiDraft.trim(), elevenDraft.trim())
+                            if (result != null) {
+                                apiValidation = result
+                            } else {
+                                val verifiedGemini = geminiDraft.trim()
+                                val verifiedEleven = elevenDraft.trim()
+                                keyStore.save(verifiedGemini)
+                                keyStore.saveElevenLabs(verifiedEleven)
+                                apiKey = verifiedGemini
+                                elevenLabsKey = verifiedEleven
+                                context.getSharedPreferences("mark_lvii", Context.MODE_PRIVATE).edit().putBoolean("api_setup_completed", true).apply()
+                                showKeyDialog = false
+                            }
+                        } catch (e: Exception) {
+                            apiValidation = "Could not save API keys securely: ${e.localizedMessage ?: "storage error"}"
+                        } finally {
+                            validatingKeys = false
+                        }
                     }
                 }) { Text(if (validatingKeys) "VERIFYING…" else "VERIFY & SAVE") }
             },
