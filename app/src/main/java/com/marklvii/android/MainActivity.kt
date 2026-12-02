@@ -454,25 +454,36 @@ private fun MarkLVIIApp(
 
 @Composable
 private fun Header(onSettings: () -> Unit, onTheme: () -> Unit, onUpdate: () -> Unit, onApps: () -> Unit, voiceState: String, darkMode: Boolean) {
-    Row(Modifier.fillMaxWidth().background(Color(0xFF03131E)).padding(horizontal = 12.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Outlined.Bolt, contentDescription = "MARK LVII", tint = CYAN, modifier = Modifier.size(27.dp))
-        Spacer(Modifier.width(9.dp))
+    Row(
+        Modifier.fillMaxWidth().background(Color(0xFF03131E)).padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Outlined.Bolt, contentDescription = "MARK LVII", tint = CYAN, modifier = Modifier.size(25.dp))
+        Spacer(Modifier.width(7.dp))
         Column(Modifier.weight(1f)) {
-            Text("J.A.R.V.I.S", color = Color(0xFFE7F8FC), fontSize = 18.sp, letterSpacing = 2.6.sp, fontWeight = FontWeight.Medium)
-            Text("MARK LVII  /  PERSONAL AI", color = MUTED, fontSize = 8.sp, letterSpacing = 1.15.sp)
+            Text("J.A.R.V.I.S", color = Color(0xFFE7F8FC), fontSize = 15.sp,
+                letterSpacing = 1.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+            Text("MARK LVII  •  PERSONAL AI", color = MUTED, fontSize = 7.sp,
+                letterSpacing = .65.sp, maxLines = 1, softWrap = false)
         }
         val statusLabel = when {
             voiceState.startsWith("ERROR") -> "ISSUE"
-            voiceState == "LISTENING" -> "LISTENING"
+            voiceState == "LISTENING" -> "LISTEN"
             voiceState == "PROCESSING" || voiceState == "SPEAKING" -> "ACTIVE"
             else -> "READY"
         }
-        Text("● $statusLabel", color = if (voiceState.startsWith("ERROR")) ORANGE else GREEN, fontSize = 8.sp, fontFamily = FontFamily.Monospace)
-        IconButton(onClick = onTheme) { Icon(if (darkMode) Icons.Outlined.LightMode else Icons.Outlined.DarkMode, contentDescription = "Toggle theme", tint = CYAN2) }
-        IconButton(onClick = onUpdate) { Icon(Icons.Outlined.Refresh, contentDescription = "Check updates", tint = CYAN2) }
-        IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, contentDescription = "Settings", tint = CYAN2) }
-        IconButton(onClick = onApps) { Icon(Icons.Outlined.Apps, contentDescription = "Applications", tint = CYAN2) }
+        Text("● $statusLabel", color = if (voiceState.startsWith("ERROR")) ORANGE else GREEN,
+            fontSize = 7.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
+        @Composable
+        fun HeaderAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, action: () -> Unit) {
+            IconButton(onClick = action, modifier = Modifier.size(37.dp)) {
+                Icon(icon, contentDescription = label, tint = CYAN2, modifier = Modifier.size(20.dp))
+            }
+        }
+        HeaderAction(if (darkMode) Icons.Outlined.LightMode else Icons.Outlined.DarkMode, "Toggle theme", onTheme)
+        HeaderAction(Icons.Outlined.Refresh, "Check updates", onUpdate)
+        HeaderAction(Icons.Outlined.Settings, "Settings", onSettings)
+        HeaderAction(Icons.Outlined.Apps, "Applications", onApps)
     }
 }
 
@@ -504,134 +515,158 @@ private fun ArcReactor(modifier: Modifier, active: Boolean) {
     val transition = rememberInfiniteTransition(label = "reactor")
     val rotation by transition.animateFloat(
         0f, 360f,
-        infiniteRepeatable(tween(26000, easing = LinearEasing), RepeatMode.Restart),
-        label = "outerRotation"
+        infiniteRepeatable(tween(36000, easing = LinearEasing), RepeatMode.Restart),
+        label = "reactorRotation"
     )
     val pulse by transition.animateFloat(
-        .96f, 1.04f,
-        infiniteRepeatable(tween(1500, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "corePulse"
+        .985f, 1.025f,
+        infiniteRepeatable(tween(1900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "reactorPulse"
     )
     Canvas(modifier) {
         val cx = size.width / 2f
         val cy = size.height / 2f
         val side = minOf(size.width, size.height)
-        val unit = side / 2.42f
+        val u = side / 2.25f
         val frame = side * .47f
+        val center = Offset(cx, cy)
 
-        // Same rounded-square luminous housing as the MARK LVII app icon.
+        // Icon-matched rounded-square housing.
         drawRoundRect(
-            Brush.linearGradient(listOf(Color(0xFF06172C), Color(0xFF102D4B), Color(0xFF020B18))),
+            Brush.linearGradient(listOf(Color(0xFF07182D), Color(0xFF102D4D), Color(0xFF061326))),
             Offset(cx - frame, cy - frame), Size(frame * 2f, frame * 2f),
             cornerRadius = androidx.compose.ui.geometry.CornerRadius(side * .17f)
         )
         drawRoundRect(
-            Brush.linearGradient(listOf(Color(0xFF00A9FF), Color(0xFF70F4FF), Color(0xFF006DDB), Color(0xFF00C8FF))),
+            Brush.linearGradient(listOf(Color(0xFF0876D8), Color(0xFF52E8FF), Color(0xFF0875D5), Color(0xFF26CFFF))),
             Offset(cx - frame, cy - frame), Size(frame * 2f, frame * 2f),
             cornerRadius = androidx.compose.ui.geometry.CornerRadius(side * .17f),
-            style = Stroke(side * .012f)
+            style = Stroke(side * .014f)
         )
         drawRoundRect(
-            Color(0xFF1B7DBB).copy(alpha = .28f),
+            Color(0xFF2B80B5).copy(alpha = .25f),
             Offset(cx - frame * .91f, cy - frame * .91f), Size(frame * 1.82f, frame * 1.82f),
             cornerRadius = androidx.compose.ui.geometry.CornerRadius(side * .14f),
             style = Stroke(side * .003f)
         )
 
-        // Deep mechanical chassis and concentric machined-metal rings.
-        drawCircle(Color(0xFF020916), unit * .83f, Offset(cx, cy))
+        // Dark mechanical base and brushed-steel outer ring.
+        drawCircle(Color(0xFF020916), u * .88f, center)
         drawCircle(
-            Brush.sweepGradient(listOf(Color(0xFF152B43), Color(0xFF9BB8D0), Color(0xFF263D59), Color(0xFFB5D7E9), Color(0xFF152B43))),
-            unit * .77f, Offset(cx, cy), style = Stroke(unit * .115f)
+            Brush.sweepGradient(listOf(
+                Color(0xFF182B42), Color(0xFFB8D0E0), Color(0xFF526E88),
+                Color(0xFFD9EAF3), Color(0xFF314B67), Color(0xFF182B42)
+            )),
+            u * .72f, center, style = Stroke(u * .115f)
         )
-        drawCircle(Color(0xFF06172A), unit * .69f, Offset(cx, cy), style = Stroke(unit * .035f))
+        drawCircle(Color(0xFF061426), u * .655f, center, style = Stroke(u * .028f))
         drawCircle(
-            Brush.sweepGradient(listOf(Color(0xFF00BFFF), Color(0xFFB6FBFF), Color(0xFF0877D6), Color(0xFF00D8FF))),
-            unit * .62f, Offset(cx, cy), style = Stroke(unit * .018f)
+            Brush.sweepGradient(listOf(Color(0xFF00AFFF), Color(0xFFB8F8FF), Color(0xFF0879D5), Color(0xFF20DFFF))),
+            u * .615f, center, style = Stroke(u * .018f)
         )
-        drawCircle(Color(0xFF183B59), unit * .52f, Offset(cx, cy), style = Stroke(unit * .075f))
-        drawCircle(Color(0xFF8DEEFF).copy(alpha = .9f), unit * .47f, Offset(cx, cy), style = Stroke(unit * .008f))
 
-        // Eight radial luminous chambers and their heavy metallic armor plates.
-        rotate(rotation, Offset(cx, cy)) {
+        // Eight luminous blue chambers behind the inner retaining ring.
+        rotate(rotation * .12f, center) {
             for (i in 0 until 8) {
-                rotate(i * 45f, Offset(cx, cy)) {
-                    val y = cy - unit * .69f
-                    val plate = Path().apply {
-                        moveTo(cx - unit * .105f, y + unit * .10f)
-                        lineTo(cx - unit * .075f, y - unit * .13f)
-                        lineTo(cx + unit * .075f, y - unit * .13f)
-                        lineTo(cx + unit * .105f, y + unit * .10f)
+                rotate(i * 45f, center) {
+                    val y = cy - u * .535f
+                    val chamber = Path().apply {
+                        moveTo(cx - u * .075f, y + u * .075f)
+                        lineTo(cx - u * .052f, y - u * .105f)
+                        lineTo(cx + u * .052f, y - u * .105f)
+                        lineTo(cx + u * .075f, y + u * .075f)
                         close()
                     }
-                    drawPath(plate, Brush.linearGradient(listOf(Color(0xFFE4F5FF), Color(0xFF657F9C), Color(0xFF1C3048))))
-                    drawPath(plate, Color(0xFF9EDCFF), style = Stroke(unit * .009f))
+                    drawPath(chamber, Brush.linearGradient(listOf(Color(0xFF0873C9), Color(0xFF00D7FF), Color(0xFF07549A))))
+                    drawPath(chamber, Color(0xFF55DFFF), style = Stroke(u * .009f))
+                }
+            }
+        }
+
+        // Inner dark ring with precise cyan raceway.
+        drawCircle(Color(0xFF07172A), u * .515f, center, style = Stroke(u * .075f))
+        drawCircle(
+            Brush.sweepGradient(listOf(Color(0xFF183A59), Color(0xFF9ABED1), Color(0xFF254765), Color(0xFFB9DCEB), Color(0xFF183A59))),
+            u * .515f, center, style = Stroke(u * .022f)
+        )
+        drawCircle(Color(0xFF58E8FF).copy(alpha = .85f), u * .455f, center, style = Stroke(u * .009f))
+
+        // Eight external armored clamps, matching the icon's radial plates.
+        rotate(rotation * .08f, center) {
+            for (i in 0 until 8) {
+                rotate(i * 45f, center) {
+                    val y = cy - u * .715f
+                    val armor = Path().apply {
+                        moveTo(cx - u * .105f, y + u * .115f)
+                        lineTo(cx - u * .073f, y - u * .135f)
+                        lineTo(cx + u * .073f, y - u * .135f)
+                        lineTo(cx + u * .105f, y + u * .115f)
+                        close()
+                    }
+                    drawPath(armor, Brush.linearGradient(listOf(Color(0xFFE2F1F8), Color(0xFF718DA5), Color(0xFF243D59))))
+                    drawPath(armor, Color(0xFFB4E6F8), style = Stroke(u * .012f))
                     drawRoundRect(
-                        Brush.linearGradient(listOf(Color(0xFF00D9FF), Color(0xFF008BD8), Color(0xFF064D91))),
-                        Offset(cx - unit * .048f, y - unit * .095f),
-                        Size(unit * .096f, unit * .19f),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(unit * .012f)
+                        Brush.linearGradient(listOf(Color(0xFF12D8FF), Color(0xFF0787D5), Color(0xFF064C91))),
+                        Offset(cx - u * .055f, y - u * .105f), Size(u * .11f, u * .205f),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(u * .012f)
                     )
                     drawRoundRect(
-                        Color(0xFF9BF6FF),
-                        Offset(cx - unit * .048f, y - unit * .095f),
-                        Size(unit * .096f, unit * .19f),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(unit * .012f),
-                        style = Stroke(unit * .006f)
+                        Color(0xFF8FEFFF), Offset(cx - u * .055f, y - u * .105f),
+                        Size(u * .11f, u * .205f),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(u * .012f),
+                        style = Stroke(u * .007f)
                     )
                 }
             }
         }
 
-        // Inner luminous energy chamber.
+        // Central plasma chamber and concentric glass lenses.
         drawCircle(
             Brush.radialGradient(
-                listOf(Color(0xFFF4FFFF), Color(0xFFB9F8FF), Color(0xFF25DFFF), Color(0xFF0878C7), Color(0xFF03182D)),
-                center = Offset(cx, cy), radius = unit * .48f
-            ),
-            unit * .46f, Offset(cx, cy)
+                listOf(Color(0xFFFFFFFF), Color(0xFFBDFBFF), Color(0xFF39DFFF), Color(0xFF087FCB), Color(0xFF04172C)),
+                center, u * .46f
+            ), u * .445f, center
         )
-        drawCircle(Color(0xFFBDFBFF).copy(alpha = .72f), unit * .39f, Offset(cx, cy), style = Stroke(unit * .012f))
-        drawCircle(Color(0xFF35DFFF).copy(alpha = .65f), unit * .34f, Offset(cx, cy), style = Stroke(unit * .012f))
+        drawCircle(Color(0xFFD5FFFF).copy(alpha = .78f), u * .385f, center, style = Stroke(u * .012f))
+        drawCircle(Color(0xFF45E5FF).copy(alpha = .8f), u * .335f, center, style = Stroke(u * .009f))
+        drawCircle(Color(0xFFB8F8FF).copy(alpha = .55f), u * .285f, center, style = Stroke(u * .006f))
 
-        // Icon's signature inverted triangular reactor core with a bright beveled rim.
-        val core = unit * .34f * pulse * if (active) 1.06f else 1f
-        val triangle = Path().apply {
-            moveTo(cx, cy + core * .86f)
-            lineTo(cx - core * .98f, cy - core * .78f)
-            lineTo(cx + core * .98f, cy - core * .78f)
+        // Icon's distinctive heavy V-shaped gunmetal bridge.
+        val vFrame = Path().apply {
+            moveTo(cx - u * .43f, cy - u * .205f)
+            lineTo(cx - u * .315f, cy - u * .205f)
+            lineTo(cx, cy + u * .315f)
+            lineTo(cx + u * .315f, cy - u * .205f)
+            lineTo(cx + u * .43f, cy - u * .205f)
+            lineTo(cx + u * .035f, cy + u * .405f)
+            lineTo(cx - u * .035f, cy + u * .405f)
             close()
         }
-        drawPath(triangle, Color(0xFF061A35))
-        drawPath(triangle, Brush.linearGradient(listOf(Color(0xFF8BF5FF), Color(0xFF00AFFF), Color(0xFF0753A1))))
-        val inner = Path().apply {
-            moveTo(cx, cy + core * .61f)
-            lineTo(cx - core * .70f, cy - core * .55f)
-            lineTo(cx + core * .70f, cy - core * .55f)
+        drawPath(vFrame, Brush.linearGradient(listOf(Color(0xFFB5D0E0), Color(0xFF172B42), Color(0xFF66839A), Color(0xFF0B1C31))))
+        drawPath(vFrame, Color(0xFF9EDBEE), style = Stroke(u * .012f))
+
+        // Central inverted triangular emitter with a beveled luminous rim.
+        val core = u * .285f * pulse * if (active) 1.045f else 1f
+        val outerTriangle = Path().apply {
+            moveTo(cx, cy + core * 1.18f)
+            lineTo(cx - core * 1.05f, cy - core * .82f)
+            lineTo(cx + core * 1.05f, cy - core * .82f)
             close()
         }
-        drawPath(inner, Brush.linearGradient(listOf(Color(0xFF00E5FF), Color(0xFF087ACB), Color(0xFF031B3D))))
-        drawPath(inner, Color(0xFFB9FAFF), style = Stroke(unit * .012f))
-
-        // Bright cyan highlights around the central triangular emitter.
-        drawLine(Color.White.copy(alpha = .9f), Offset(cx, cy + core * .86f), Offset(cx - core * .98f, cy - core * .78f), unit * .018f)
-        drawLine(Color(0xFF5DEBFF), Offset(cx - core * .98f, cy - core * .78f), Offset(cx + core * .98f, cy - core * .78f), unit * .018f)
-        drawLine(Color.White.copy(alpha = .85f), Offset(cx + core * .98f, cy - core * .78f), Offset(cx, cy + core * .86f), unit * .018f)
-
-        // Subtle radial light beams, like the icon's blue illuminated slots.
-        rotate(-rotation * .12f, Offset(cx, cy)) {
-            for (i in 0 until 8) {
-                rotate(i * 45f, Offset(cx, cy)) {
-                    val y = cy - unit * .49f
-                    drawRoundRect(
-                        Brush.verticalGradient(listOf(Color(0xFF7AF5FF), Color(0xFF008DFF).copy(alpha = .15f))),
-                        Offset(cx - unit * .055f, y - unit * .045f),
-                        Size(unit * .11f, unit * .09f),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(unit * .025f)
-                    )
-                }
-            }
+        drawPath(outerTriangle, Brush.linearGradient(listOf(Color(0xFFEFFFFF), Color(0xFF38DFFF), Color(0xFF0878CB))))
+        val innerTriangle = Path().apply {
+            moveTo(cx, cy + core * .88f)
+            lineTo(cx - core * .79f, cy - core * .62f)
+            lineTo(cx + core * .79f, cy - core * .62f)
+            close()
         }
+        drawPath(innerTriangle, Brush.linearGradient(listOf(Color(0xFF00DFFF), Color(0xFF087ACB), Color(0xFF062A55))))
+        drawPath(innerTriangle, Color(0xFFC7FBFF), style = Stroke(u * .009f))
+
+        // Specular edges and blue light accents.
+        drawLine(Color.White.copy(alpha = .92f), Offset(cx, cy + core * 1.18f), Offset(cx - core * 1.05f, cy - core * .82f), u * .014f)
+        drawLine(Color(0xFFB9F8FF), Offset(cx - core * 1.05f, cy - core * .82f), Offset(cx + core * 1.05f, cy - core * .82f), u * .014f)
+        drawLine(Color.White.copy(alpha = .88f), Offset(cx + core * 1.05f, cy - core * .82f), Offset(cx, cy + core * 1.18f), u * .014f)
     }
 }
 
@@ -747,10 +782,6 @@ private suspend fun sendToGemini(
             .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemText))))
             .put("contents", contents)
             .put("generationConfig", JSONObject().put("maxOutputTokens", 1200))
-        val request = Request.Builder()
-            .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=$key")
-            .post(body.toString().toRequestBody("application/json".toMediaType()))
-            .build()
         val response = withContext(Dispatchers.IO) {
             val client = OkHttpClient.Builder()
                 .connectTimeout(25, TimeUnit.SECONDS)
@@ -759,43 +790,53 @@ private suspend fun sendToGemini(
                 .callTimeout(120, TimeUnit.SECONDS)
                 .retryOnConnectionFailure(true)
                 .build()
+            val modelFallbacks = listOf("gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite")
             var resultText: String? = null
             var lastError: String? = null
-            for (attempt in 0..2) {
-                try {
-                    val outcome = client.newCall(request).execute().use { res ->
-                        val responseBody = res.body?.string().orEmpty()
-                        if (res.isSuccessful) {
-                            val json = JSONObject(responseBody)
-                            Result.success(json.getJSONArray("candidates").getJSONObject(0)
-                                .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text"))
-                        } else {
-                            val friendly = when (res.code) {
-                                429 -> "Gemini is busy (HTTP 429). Please wait and try again."
-                                500, 502, 503, 504 -> "Gemini is temporarily unavailable (HTTP ${res.code}). Please try again shortly."
-                                400 -> "Gemini rejected the request (HTTP 400). Check the model name and request format."
-                                401, 403 -> "Gemini did not authorize this request. Check the API key and its permissions."
-                                else -> "Gemini request failed (HTTP ${res.code}). Please try again."
+            for (model in modelFallbacks) {
+                var shouldFallback = false
+                for (attempt in 0..1) {
+                    try {
+                        val request = Request.Builder()
+                            .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$key")
+                            .post(body.toString().toRequestBody("application/json".toMediaType()))
+                            .build()
+                        val outcome = client.newCall(request).execute().use { res ->
+                            val responseBody = res.body?.string().orEmpty()
+                            if (res.isSuccessful) {
+                                val json = JSONObject(responseBody)
+                                Result.success(json.getJSONArray("candidates").getJSONObject(0)
+                                    .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text"))
+                            } else {
+                                val friendly = when (res.code) {
+                                    429 -> "Gemini is busy (HTTP 429). Trying an alternate model."
+                                    500, 502, 503, 504 -> "Gemini is temporarily unavailable (HTTP ${res.code}). Trying an alternate model."
+                                    400 -> "Gemini rejected the request (HTTP 400). Check the request format."
+                                    401, 403 -> "Gemini did not authorize this request. Check the API key and its permissions."
+                                    else -> "Gemini request failed (HTTP ${res.code})."
+                                }
+                                Result.failure<String>(IllegalStateException(friendly))
                             }
-                            Result.failure<String>(IllegalStateException(friendly))
                         }
+                        if (outcome.isSuccess) {
+                            resultText = outcome.getOrNull()
+                            break
+                        }
+                        lastError = outcome.exceptionOrNull()?.message
+                        shouldFallback = lastError?.contains("alternate model") == true
+                        if (!shouldFallback || attempt == 1) break
+                    } catch (e: java.io.IOException) {
+                        lastError = if (e is java.net.SocketTimeoutException)
+                            "Gemini connection timed out. Check your internet connection and try again."
+                        else "Network connection failed: ${e.localizedMessage ?: "I/O error"}"
+                        shouldFallback = true
+                        if (attempt == 1) break
                     }
-                    if (outcome.isSuccess) {
-                        resultText = outcome.getOrNull()
-                        break
-                    }
-                    lastError = outcome.exceptionOrNull()?.message
-                    val retryable = lastError?.contains("temporarily unavailable") == true ||
-                        lastError?.contains("busy") == true
-                    if (!retryable || attempt == 2) break
-                } catch (e: java.io.IOException) {
-                    lastError = when (e) {
-                        is java.net.SocketTimeoutException -> "Gemini connection timed out. Check your internet connection and try again."
-                        else -> "Network connection failed: ${e.localizedMessage ?: "I/O error"}"
-                    }
-                    if (attempt == 2) break
+                    kotlinx.coroutines.delay(900L * (attempt + 1))
                 }
-                kotlinx.coroutines.delay(1000L * (attempt + 1))
+                if (resultText != null) break
+                if (!shouldFallback) break
+                kotlinx.coroutines.delay(350L)
             }
             resultText ?: throw IllegalStateException(lastError ?: "Gemini returned an empty response.")
         }
