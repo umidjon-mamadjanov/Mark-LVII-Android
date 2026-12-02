@@ -200,7 +200,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun stopVoice() {
         speechRecognizer?.cancel()
         tts?.stop()
-        elevenLabsPlayer?.runCatching { stop(); release() }
+        elevenLabsPlayer?.let { player -> runCatching { player.stop(); player.release() } }
         elevenLabsPlayer = null
         NativeEvents.onVoiceState?.invoke("STANDBY")
     }
@@ -223,7 +223,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val audioFile = withContext(Dispatchers.IO) {
                     File(cacheDir, "marklvii_voice_${System.currentTimeMillis()}.mp3").apply { writeBytes(audio) }
                 }
-                elevenLabsPlayer?.runCatching { stop(); release() }
+                elevenLabsPlayer?.let { player -> runCatching { player.stop(); player.release() } }
                 elevenLabsPlayer = MediaPlayer().apply {
                     setDataSource(audioFile.absolutePath)
                     setOnPreparedListener { player -> player.start() }
@@ -270,7 +270,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     override fun onInit(status: Int) { ttsReady = status == TextToSpeech.SUCCESS }
     override fun onDestroy() {
         speechRecognizer?.destroy()
-        elevenLabsPlayer?.runCatching { stop(); release() }
+        elevenLabsPlayer?.let { player -> runCatching { player.stop(); player.release() } }
         elevenLabsPlayer = null
         tts?.stop(); tts?.shutdown()
         super.onDestroy()
