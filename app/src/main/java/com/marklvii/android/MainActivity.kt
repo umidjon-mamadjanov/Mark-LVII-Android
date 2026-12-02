@@ -304,6 +304,7 @@ private fun MarkLVIIApp(
     var apiKey by remember { mutableStateOf(keyStore.read()) }
     var elevenLabsKey by remember { mutableStateOf(keyStore.readElevenLabs()) }
     var showKeyDialog by remember { mutableStateOf(false) }
+    var showVoiceSettings by remember { mutableStateOf(false) }
     var showApiGuide by remember { mutableStateOf(false) }
     var apiValidation by remember { mutableStateOf<String?>(null) }
     var validatingKeys by remember { mutableStateOf(false) }
@@ -373,7 +374,7 @@ private fun MarkLVIIApp(
     Column(
         Modifier.fillMaxSize().background(BG).statusBarsPadding().navigationBarsPadding()
     ) {
-        Header(onSettings = { showKeyDialog = true }, onTheme = { applyTheme(!darkMode) }, onUpdate = {
+        Header(onSettings = { showVoiceSettings = true }, onTheme = { applyTheme(!darkMode) }, onUpdate = {
             scope.launch {
                 try {
                     val pair = withContext(Dispatchers.IO) {
@@ -471,6 +472,15 @@ private fun MarkLVIIApp(
             }
             Spacer(Modifier.height(12.dp))
         }
+    }
+
+    if (showVoiceSettings) {
+        VoiceSettingsDialog(
+            elevenLabsApiKey = elevenLabsKey,
+            onDismiss = { showVoiceSettings = false },
+            onManageApiKeys = { showKeyDialog = true },
+            onPreview = { sample -> onSpeak(sample) }
+        )
     }
 
     if (showKeyDialog) {
