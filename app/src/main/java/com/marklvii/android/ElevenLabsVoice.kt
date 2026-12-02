@@ -33,7 +33,7 @@ internal object ElevenLabsVoice {
     suspend fun listVoices(apiKey: String): List<Voice> = withContext(Dispatchers.IO) {
         require(apiKey.isNotBlank()) { "ElevenLabs API key is missing." }
         val request = Request.Builder()
-            .url("https://api.elevenlabs.io/v1/voices")
+            .url("https://api.elevenlabs.io/v2/voices?page_size=100")
             .header("xi-api-key", apiKey)
             .get()
             .build()
@@ -53,7 +53,7 @@ internal object ElevenLabsVoice {
                         detail.second.contains("scope", ignoreCase = true)) {
                         "ElevenLabs key lacks permission to list voices. Enable Voices: Read for this API key."
                     } else {
-                        "ElevenLabs rejected the key while loading voices (HTTP 401). If TTS already works, edit the key permissions and enable Voices: Read; otherwise verify or replace the key."
+                        "ElevenLabs rejected the voice-list request (HTTP 401). If speech generation works, edit this key and enable voices_read (Voices: Read)."
                     }
                     403 -> "ElevenLabs denied access to the voice library (HTTP 403). Check API key scopes and account access."
                     429 -> "ElevenLabs rate limit reached (HTTP 429). Try again later."
