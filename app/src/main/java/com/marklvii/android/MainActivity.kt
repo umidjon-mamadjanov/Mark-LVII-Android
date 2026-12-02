@@ -275,7 +275,8 @@ private fun MarkLVIIApp(
     SideEffect { applyTheme(darkMode, false) }
 
     LaunchedEffect(Unit) {
-        if (apiKey.isBlank() || elevenLabsKey.isBlank()) showKeyDialog = true
+        val prefs = context.getSharedPreferences("mark_lvii", Context.MODE_PRIVATE)
+        if (!prefs.getBoolean("api_setup_completed", false)) showKeyDialog = true
     }
 
     val currentApiKey by rememberUpdatedState(apiKey)
@@ -418,7 +419,10 @@ private fun MarkLVIIApp(
         var showGemini by remember { mutableStateOf(false) }
         var showEleven by remember { mutableStateOf(false) }
         AlertDialog(
-            onDismissRequest = { if (apiKey.isNotBlank() && elevenLabsKey.isNotBlank()) showKeyDialog = false },
+            onDismissRequest = {
+                context.getSharedPreferences("mark_lvii", Context.MODE_PRIVATE).edit().putBoolean("api_setup_completed", true).apply()
+                showKeyDialog = false
+            },
             title = { Text("AI & VOICE API KEYS", color = CYAN2) },
             text = {
                 Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
@@ -440,6 +444,7 @@ private fun MarkLVIIApp(
                     elevenLabsKey = elevenDraft.trim()
                     keyStore.save(apiKey)
                     keyStore.saveElevenLabs(elevenLabsKey)
+                    context.getSharedPreferences("mark_lvii", Context.MODE_PRIVATE).edit().putBoolean("api_setup_completed", true).apply()
                     showKeyDialog = false
                 }) { Text("SAVE KEYS") }
             },
@@ -903,7 +908,7 @@ private class ApiKeyStore(context: Context) {
         val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey(keyAlias, null) as? SecretKey)?.let { return it }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-        generator.init(KeyGenParameterSpec.Builder(keyAlias, KeyGenParameterSpec.PURPOSE_ENCRYPT or KeyGenParameterSpec.PURPOSE_DECRYPT)
+        generator.init(KeyGenParameterSpec.Builder(keyAlias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
         return generator.generateKey()
     }
@@ -923,7 +928,18 @@ private class ApiKeyStore(context: Context) {
         String(cipher.doFinal(data), Charsets.UTF_8)
     } catch (_: Exception) { "" }
     fun save(value: String) = saveValue(value, "gemini", alias)
-    fun read(): String = readValue("gemini", alias)
+    fun read(): String {
+        val current = readValue("gemini", alias)
+        if (current.isNotBlank()) return current
+        // Migrate the original v1.2.0 preview storage format without losing an existing Gemini key.
+        return try {
+            val iv = Base64.decode(prefs.getString("iv", null), Base64.NO_WRAP)
+            val data = Base64.decode(prefs.getString("cipher", null), Base64.NO_WRAP)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, keyFor(alias), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(data), Charsets.UTF_8).also { save(it) }
+        } catch (_: Exception) { "" }
+    }
     fun saveElevenLabs(value: String) = saveValue(value, "elevenlabs", elevenAlias)
     fun readElevenLabs(): String = readValue("elevenlabs", elevenAlias)
 }
