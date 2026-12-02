@@ -26,7 +26,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.border
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -50,7 +49,7 @@ internal fun VoiceSettingsDialog(
     var selectedEn by remember { mutableStateOf(prefs.getString("elevenlabs_voice_en", ElevenLabsVoice.DEFAULT_VOICE_ID) ?: ElevenLabsVoice.DEFAULT_VOICE_ID) }
     var selectedRu by remember { mutableStateOf(prefs.getString("elevenlabs_voice_ru", ElevenLabsVoice.DEFAULT_VOICE_ID) ?: ElevenLabsVoice.DEFAULT_VOICE_ID) }
 
-    LaunchedEffect(apiKey) {
+    LaunchedEffect(elevenLabsApiKey) {
         if (elevenLabsApiKey.isBlank()) {
             error = "Add your ElevenLabs API key in API settings first."
         } else {
@@ -134,7 +133,7 @@ internal fun VoiceSettingsDialog(
                     scope.launch {
                         loading = true
                         error = null
-                        try { voices = ElevenLabsVoice.listVoices(apiKey) }
+                        try { voices = ElevenLabsVoice.listVoices(elevenLabsApiKey) }
                         catch (e: Exception) { error = e.message ?: "Voice refresh failed." }
                         finally { loading = false }
                     }
