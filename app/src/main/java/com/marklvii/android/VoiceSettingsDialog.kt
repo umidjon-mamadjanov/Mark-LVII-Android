@@ -35,7 +35,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun VoiceSettingsDialog(
-    apiKey: String,
+    elevenLabsApiKey: String,
     onDismiss: () -> Unit,
     onManageApiKeys: () -> Unit,
     onPreview: (String) -> Unit
@@ -51,13 +51,13 @@ internal fun VoiceSettingsDialog(
     var selectedRu by remember { mutableStateOf(prefs.getString("elevenlabs_voice_ru", ElevenLabsVoice.DEFAULT_VOICE_ID) ?: ElevenLabsVoice.DEFAULT_VOICE_ID) }
 
     LaunchedEffect(apiKey) {
-        if (apiKey.isBlank()) {
-            error = "Gemini API key is not relevant here; add your ElevenLabs key first."
+        if (elevenLabsApiKey.isBlank()) {
+            error = "Add your ElevenLabs API key in API settings first."
         } else {
             loading = true
             error = null
             try {
-                voices = ElevenLabsVoice.listVoices(apiKey)
+                voices = ElevenLabsVoice.listVoices(elevenLabsApiKey)
                 if (voices.isEmpty()) error = "No voices were returned by ElevenLabs."
             } catch (e: Exception) {
                 error = e.message ?: "Could not load ElevenLabs voices."
@@ -91,7 +91,7 @@ internal fun VoiceSettingsDialog(
         ) {
             Text(title, color = Color(0xFF72F3FF), fontSize = 13.sp)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
+                Column(Modifier.fillMaxWidth(0.52f)) {
                     Text(currentName, color = Color.White, fontSize = 13.sp)
                     Text(voices.firstOrNull { it.id == selected }?.labels?.let { labels ->
                         listOfNotNull(labels["accent"], labels["gender"], labels["age"]).joinToString(" • ").ifBlank { null }
@@ -138,7 +138,7 @@ internal fun VoiceSettingsDialog(
                         catch (e: Exception) { error = e.message ?: "Voice refresh failed." }
                         finally { loading = false }
                     }
-                }, enabled = !loading && apiKey.isNotBlank()) { Text("REFRESH VOICE LIBRARY") }
+                }, enabled = !loading && elevenLabsApiKey.isNotBlank()) { Text("REFRESH VOICE LIBRARY") }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("DONE") } },
