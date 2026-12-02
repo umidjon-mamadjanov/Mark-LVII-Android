@@ -28,6 +28,47 @@ internal object ElevenLabsVoice {
             .build()
     }
 
+    data class Voice(val id: String, val name: String, val labels: Map<String, String>)
+
+    suspend fun listVoices(apiKey: String): List<Voice> = withContext(Dispatchers.IO) {
+        require(apiKey.isNotBlank()) { "ElevenLabs API key is missing." }
+        val request = Request.Builder()
+            .url("https://api.elevenlabs.io/v2/voices")
+            .header("xi-api-key", apiKey)
+            .get()
+            .build()
+        client.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                val reason = when (response.code) {
+                    401 -> "ElevenLabs rejected the API key (HTTP 401)."
+                    403 -> "Voice library access denied (HTTP 403)."
+                    429 -> "ElevenLabs rate limit reached (HTTP 429)."
+                    else -> "Could not load voices (HTTP ${response.code})."
+                }
+                throw IOException(reason)
+            }
+            val root = JSONObject(body)
+            val array = root.optJSONArray("voices") ?: return@use emptyList()
+            buildList {
+                for (i in 0 until array.length()) {
+                    val item = array.optJSONObject(i) ?: continue
+                    val id = item.optString("voice_id").takeIf { it.isNotBlank() } ?: continue
+                    val labelsJson = item.optJSONObject("labels")
+                    val labels = mutableMapOf<String, String>()
+                    if (labelsJson != null) {
+                        val keys = labelsJson.keys()
+                        while (keys.hasNext()) {
+                            val key = keys.next()
+                            labels[key] = labelsJson.optString(key)
+                        }
+                    }
+                    add(Voice(id, item.optString("name", "Voice"), labels))
+                }
+            }.sortedBy { it.name.lowercase() }
+        }
+    }
+
     suspend fun synthesize(apiKey: String, text: String, voiceId: String, languageCode: String? = detectLanguageCode(text)): ByteArray =
         withContext(Dispatchers.IO) {
             require(apiKey.isNotBlank()) { "ElevenLabs API key is missing." }
