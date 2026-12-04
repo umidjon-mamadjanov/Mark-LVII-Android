@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
+import android.media.MediaPlayer
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
@@ -22,12 +23,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -39,22 +42,36 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.StopCircle
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -65,8 +82,13 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 import java.util.Locale
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.io.File
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.provider.Settings
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -90,6 +112,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var speechRecognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private var elevenLabsPlayer: MediaPlayer? = null
     private var detectedSpeechLocale: String? = null
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startListening()
@@ -177,10 +200,63 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun stopVoice() {
         speechRecognizer?.cancel()
         tts?.stop()
+        elevenLabsPlayer?.let { player -> runCatching { player.stop(); player.release() } }
+        elevenLabsPlayer = null
         NativeEvents.onVoiceState?.invoke("STANDBY")
     }
 
     private fun speak(text: String) {
+        val key = ApiKeyStore(this).readElevenLabs()
+        if (key.isBlank()) {
+            speakWithAndroid(text)
+            return
+        }
+        lifecycleScope.launch {
+            try {
+                val audio = ElevenLabsVoice.synthesize(
+                    apiKey = key,
+                    text = text,
+                    voiceId = run {
+                    val prefs = getSharedPreferences("mark_lvii", Context.MODE_PRIVATE)
+                    val preference = when (detectLanguageCode(text)) {
+                        "uz" -> "elevenlabs_voice_uz"
+                        "ru" -> "elevenlabs_voice_ru"
+                        "en" -> "elevenlabs_voice_en"
+                        else -> "elevenlabs_voice_default"
+                    }
+                    prefs.getString(preference, null)
+                        ?: prefs.getString("elevenlabs_voice_default", null)
+                        ?: ElevenLabsVoice.DEFAULT_VOICE_ID
+                }
+                )
+                val audioFile = withContext(Dispatchers.IO) {
+                    File(cacheDir, "marklvii_voice_${System.currentTimeMillis()}.mp3").apply { writeBytes(audio) }
+                }
+                elevenLabsPlayer?.let { player -> runCatching { player.stop(); player.release() } }
+                elevenLabsPlayer = MediaPlayer().apply {
+                    setDataSource(audioFile.absolutePath)
+                    setOnPreparedListener { player -> player.start() }
+                    setOnCompletionListener { player ->
+                        player.release()
+                        if (elevenLabsPlayer === player) elevenLabsPlayer = null
+                        audioFile.delete()
+                    }
+                    setOnErrorListener { player, _, _ ->
+                        player.release()
+                        if (elevenLabsPlayer === player) elevenLabsPlayer = null
+                        audioFile.delete()
+                        speakWithAndroid(text)
+                        true
+                    }
+                    prepareAsync()
+                }
+            } catch (_: Exception) {
+                speakWithAndroid(text)
+            }
+        }
+    }
+
+    private fun speakWithAndroid(text: String) {
         val engine = tts ?: return
         if (!ttsReady) return
         val locale = detectedSpeechLocale?.let { Locale.forLanguageTag(it) } ?: guessLocale(text)
@@ -203,6 +279,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     override fun onInit(status: Int) { ttsReady = status == TextToSpeech.SUCCESS }
     override fun onDestroy() {
         speechRecognizer?.destroy()
+        elevenLabsPlayer?.let { player -> runCatching { player.stop(); player.release() } }
+        elevenLabsPlayer = null
         tts?.stop(); tts?.shutdown()
         super.onDestroy()
     }
@@ -224,7 +302,12 @@ private fun MarkLVIIApp(
     val scope = rememberCoroutineScope()
     val keyStore = remember { ApiKeyStore(context) }
     var apiKey by remember { mutableStateOf(keyStore.read()) }
+    var elevenLabsKey by remember { mutableStateOf(keyStore.readElevenLabs()) }
     var showKeyDialog by remember { mutableStateOf(false) }
+    var showVoiceSettings by remember { mutableStateOf(false) }
+    var showApiGuide by remember { mutableStateOf(false) }
+    var apiValidation by remember { mutableStateOf<String?>(null) }
+    var validatingKeys by remember { mutableStateOf(false) }
     var showApps by remember { mutableStateOf(false) }
     var darkMode by remember { mutableStateOf(context.getSharedPreferences("mark_lvii", Context.MODE_PRIVATE).getBoolean("dark_mode", true)) }
     var updateInfo by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -237,6 +320,7 @@ private fun MarkLVIIApp(
         ChatLine("SYSTEM", "MARK LVII native interface initialized."),
         ChatLine("SYSTEM", "Android services ready. Awaiting command.")
     ) }
+    val chatScrollState = rememberScrollState()
     val apps = remember { mutableStateListOf<InstalledApp>() }
     fun applyTheme(dark: Boolean, persist: Boolean = true) {
         darkMode = dark
@@ -251,6 +335,10 @@ private fun MarkLVIIApp(
     }
     SideEffect { applyTheme(darkMode, false) }
 
+    LaunchedEffect(Unit) {
+        val prefs = context.getSharedPreferences("mark_lvii", Context.MODE_PRIVATE)
+        if (apiKey.isBlank() || elevenLabsKey.isBlank()) showKeyDialog = true
+    }
 
     val currentApiKey by rememberUpdatedState(apiKey)
 
@@ -279,11 +367,14 @@ private fun MarkLVIIApp(
     LaunchedEffect(Unit) {
         while (true) { status = readDeviceStatus(context); delay(2500) }
     }
+    LaunchedEffect(messages.size) {
+        chatScrollState.animateScrollTo(chatScrollState.maxValue)
+    }
 
     Column(
         Modifier.fillMaxSize().background(BG).statusBarsPadding().navigationBarsPadding()
     ) {
-        Header(onSettings = { showKeyDialog = true }, onTheme = { applyTheme(!darkMode) }, onUpdate = {
+        Header(onSettings = { showVoiceSettings = true }, onTheme = { applyTheme(!darkMode) }, onUpdate = {
             scope.launch {
                 try {
                     val pair = withContext(Dispatchers.IO) {
@@ -305,7 +396,7 @@ private fun MarkLVIIApp(
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 10.dp)) {
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                MetricCard("CPU", status.cpu?.let { "${it.toInt()}%" } ?: "N/A", Modifier.weight(1f))
+                MetricCard("CPU", status.cpu?.let { String.format(Locale.US, "%.1f%%", it) } ?: "—", Modifier.weight(1f))
                 MetricCard("MEMORY", status.memory?.let { "${it.toInt()}%" } ?: "N/A", Modifier.weight(1f))
                 MetricCard("BATTERY", status.battery?.let { "$it%" } ?: "N/A", Modifier.weight(1f))
             }
@@ -326,12 +417,20 @@ private fun MarkLVIIApp(
                 Text(voiceState, color = GREEN, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
             }
             Spacer(Modifier.height(5.dp))
-            Card(colors = CardDefaults.cardColors(containerColor = PANEL), shape = RoundedCornerShape(7.dp)) {
-                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 220.dp).padding(10.dp), reverseLayout = false) {
-                    items(messages.takeLast(30)) { line ->
-                        Text("${line.who}: ${line.text}", color = if (line.who == "JARVIS") GREEN else if (line.who == "USER") CYAN2 else MUTED,
-                            fontSize = 11.sp, lineHeight = 16.sp, fontFamily = FontFamily.Monospace,
-                            modifier = Modifier.padding(vertical = 3.dp))
+            Card(colors = CardDefaults.cardColors(containerColor = PANEL), shape = RoundedCornerShape(16.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF153B4C))) {
+                Column(Modifier.fillMaxWidth().heightIn(min = 84.dp, max = 230.dp).verticalScroll(chatScrollState).padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    messages.takeLast(24).forEach { line ->
+                        val isError = line.who == "SYSTEM" && (line.text.contains("failed", true) || line.text.contains("unavailable", true) || line.text.contains("HTTP", true))
+                        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (isError) Icon(Icons.Outlined.ErrorOutline, contentDescription = "Error", tint = ORANGE, modifier = Modifier.size(16.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(line.who, color = when (line.who) { "JARVIS" -> GREEN; "USER" -> CYAN2; else -> if (isError) ORANGE else MUTED },
+                                    fontSize = 9.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold)
+                                Text(line.text, color = if (isError) Color(0xFFFFB18E) else if (line.who == "USER") CYAN2 else Color(0xFFB6D0D9),
+                                    fontSize = 13.sp, lineHeight = 19.sp)
+                            }
+                        }
                     }
                 }
             }
@@ -375,20 +474,94 @@ private fun MarkLVIIApp(
         }
     }
 
+    if (showVoiceSettings) {
+        VoiceSettingsDialog(
+            elevenLabsApiKey = elevenLabsKey,
+            onDismiss = { showVoiceSettings = false },
+            onManageApiKeys = { showKeyDialog = true },
+            onPreview = { sample -> onSpeak(sample) }
+        )
+    }
+
     if (showKeyDialog) {
-        var draft by remember { mutableStateOf(apiKey) }
+        var geminiDraft by remember { mutableStateOf(apiKey) }
+        var elevenDraft by remember { mutableStateOf(elevenLabsKey) }
+        var showGemini by remember { mutableStateOf(false) }
+        var showEleven by remember { mutableStateOf(false) }
         AlertDialog(
-            onDismissRequest = { showKeyDialog = false },
-            title = { Text("Gemini API Key", color = CYAN2) },
+            onDismissRequest = {
+                if (apiKey.isNotBlank() && elevenLabsKey.isNotBlank()) showKeyDialog = false
+            },
+            title = { Text("AI & VOICE API KEYS", color = CYAN2) },
             text = {
-                Column {
-                    Text("Key is encrypted with Android Keystore on this device.", color = MUTED, fontSize = 12.sp)
+                Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
+                    Text("Both API keys are required. MARK LVII verifies each key before saving. Keys are encrypted on this device with Android Keystore.", color = MUTED, fontSize = 12.sp)
+                    Spacer(Modifier.height(12.dp))
+                    Text("GOOGLE AI STUDIO / GEMINI", color = CYAN2, fontSize = 10.sp, letterSpacing = 1.sp)
+                    OutlinedTextField(value = geminiDraft, onValueChange = { geminiDraft = it; apiValidation = null }, label = { Text("Gemini API Key") }, singleLine = true, visualTransformation = if (showGemini) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation())
+                    TextButton(onClick = { showApiGuide = true }) { Text("How to get a Gemini key") }
                     Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(value = draft, onValueChange = { draft = it }, label = { Text("API key") }, singleLine = true)
+                    Text("ELEVENLABS / TTS + STT", color = CYAN2, fontSize = 10.sp, letterSpacing = 1.sp)
+                    OutlinedTextField(value = elevenDraft, onValueChange = { elevenDraft = it; apiValidation = null }, label = { Text("ElevenLabs API Key") }, singleLine = true, visualTransformation = if (showEleven) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation())
+                    apiValidation?.let { error ->
+                        Spacer(Modifier.height(8.dp))
+                        Text(error, color = Color(0xFFFF8A70), fontSize = 12.sp, lineHeight = 17.sp)
+                    }
+                    TextButton(onClick = { showApiGuide = true }) { Text("How to get an ElevenLabs key") }
+                    Text("Both keys are required. You can replace them later in Settings. API usage is subject to provider limits and may incur charges.", color = MUTED, fontSize = 11.sp)
                 }
             },
-            confirmButton = { TextButton(onClick = { apiKey = draft.trim(); keyStore.save(apiKey); showKeyDialog = false }) { Text("SAVE") } },
-            dismissButton = { TextButton(onClick = { showKeyDialog = false }) { Text("CANCEL") } },
+            confirmButton = {
+                TextButton(enabled = !validatingKeys && geminiDraft.isNotBlank() && elevenDraft.isNotBlank(), onClick = {
+                    scope.launch {
+                        validatingKeys = true
+                        apiValidation = null
+                        try {
+                            val result = validateProviderKeys(geminiDraft.trim(), elevenDraft.trim())
+                            if (result != null) {
+                                apiValidation = result
+                            } else {
+                                val verifiedGemini = geminiDraft.trim()
+                                val verifiedEleven = elevenDraft.trim()
+                                keyStore.save(verifiedGemini)
+                                keyStore.saveElevenLabs(verifiedEleven)
+                                apiKey = verifiedGemini
+                                elevenLabsKey = verifiedEleven
+                                context.getSharedPreferences("mark_lvii", Context.MODE_PRIVATE).edit().putBoolean("api_setup_completed", true).apply()
+                                showKeyDialog = false
+                            }
+                        } catch (e: Exception) {
+                            apiValidation = "Could not save API keys securely: ${e.localizedMessage ?: "storage error"}"
+                        } finally {
+                            validatingKeys = false
+                        }
+                    }
+                }) { Text(if (validatingKeys) "VERIFYING…" else "VERIFY & SAVE") }
+            },
+            dismissButton = { TextButton(onClick = { showApiGuide = true }) { Text("API GUIDE") } },
+            containerColor = PANEL
+        )
+    }
+
+    if (showApiGuide) {
+        AlertDialog(
+            onDismissRequest = { showApiGuide = false },
+            title = { Text("API SETUP GUIDE", color = CYAN2) },
+            text = {
+                Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
+                    Text("GOOGLE AI STUDIO", color = CYAN2, fontWeight = FontWeight.Bold)
+                    Text("1. Open aistudio.google.com.\n2. Sign in to your Google account.\n3. Open the API keys section.\n4. Create an API key and copy it.\n5. Return to MARK LVII and paste it into the Gemini field.", color = Color.White, fontSize = 12.sp)
+                    TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://aistudio.google.com/app/apikey"))) }) { Text("OPEN GOOGLE AI STUDIO") }
+                    Spacer(Modifier.height(12.dp))
+                    Text("ELEVENLABS", color = CYAN2, fontWeight = FontWeight.Bold)
+                    Text("1. Open elevenlabs.io and sign in or create an account.\n2. Open your profile/settings and find API Keys.\n3. Create a key. If permissions can be limited, enable only the speech features MARK LVII needs.\n4. Copy the key and paste it into the ElevenLabs field.\n5. Check your plan, quota and usage limits before using TTS or STT.", color = Color.White, fontSize = 12.sp)
+                    TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://elevenlabs.io/app/settings/api-keys"))) }) { Text("OPEN ELEVENLABS API KEYS") }
+                    Spacer(Modifier.height(10.dp))
+                    Text("SECURITY", color = ORANGE, fontWeight = FontWeight.Bold)
+                    Text("Never send API keys to anyone or post them in screenshots, chats, GitHub, or support messages. MARK LVII stores them encrypted locally, but a key used by an app is not completely immune to extraction. Revoke a key in its provider dashboard if you think it was exposed.", color = MUTED, fontSize = 11.sp)
+                }
+            },
+            confirmButton = { TextButton(onClick = { showApiGuide = false }) { Text("CLOSE") } },
             containerColor = PANEL
         )
     }
@@ -435,23 +608,36 @@ private fun MarkLVIIApp(
 
 @Composable
 private fun Header(onSettings: () -> Unit, onTheme: () -> Unit, onUpdate: () -> Unit, onApps: () -> Unit, voiceState: String, darkMode: Boolean) {
-    Row(Modifier.fillMaxWidth().background(Color(0xFF03131E)).padding(horizontal = 12.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Text("◇", color = CYAN, fontSize = 24.sp)
-        Spacer(Modifier.width(8.dp))
+    Row(
+        Modifier.fillMaxWidth().background(Color(0xFF03131E)).padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Outlined.Bolt, contentDescription = "MARK LVII", tint = CYAN, modifier = Modifier.size(25.dp))
+        Spacer(Modifier.width(7.dp))
         Column(Modifier.weight(1f)) {
-            Text("J.A.R.V.I.S", color = Color(0xFFD9F8FF), fontSize = 17.sp, letterSpacing = 3.sp)
-            Text("MARK LVII  /  PERSONAL AI SYSTEM", color = MUTED, fontSize = 7.sp, letterSpacing = 1.sp)
+            Text("J.A.R.V.I.S", color = Color(0xFFE7F8FC), fontSize = 15.sp,
+                letterSpacing = 1.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+            Text("MARK LVII  •  PERSONAL AI", color = MUTED, fontSize = 7.sp,
+                letterSpacing = .65.sp, maxLines = 1, softWrap = false)
         }
-        Text("● ${if (voiceState.startsWith("ERROR")) "ERROR" else "ONLINE"}", color = GREEN, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
-        Spacer(Modifier.width(12.dp))
-        Text(if (darkMode) "☀" else "☾", color = CYAN2, fontSize = 17.sp, modifier = Modifier.clickable { onTheme() })
-        Spacer(Modifier.width(8.dp))
-        Text("↻", color = CYAN2, fontSize = 19.sp, modifier = Modifier.clickable { onUpdate() })
-        Spacer(Modifier.width(8.dp))
-        Text("⚙", color = CYAN2, fontSize = 19.sp, modifier = Modifier.clickable { onSettings() })
-        Spacer(Modifier.width(12.dp))
-        Text("☷", color = CYAN2, fontSize = 19.sp, modifier = Modifier.clickable { onApps() })
+        val statusLabel = when {
+            voiceState.startsWith("ERROR") -> "ISSUE"
+            voiceState == "LISTENING" -> "LISTEN"
+            voiceState == "PROCESSING" || voiceState == "SPEAKING" -> "ACTIVE"
+            else -> "READY"
+        }
+        Text("● $statusLabel", color = if (voiceState.startsWith("ERROR")) ORANGE else GREEN,
+            fontSize = 7.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
+        @Composable
+        fun HeaderAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, action: () -> Unit) {
+            IconButton(onClick = action, modifier = Modifier.size(37.dp)) {
+                Icon(icon, contentDescription = label, tint = CYAN2, modifier = Modifier.size(20.dp))
+            }
+        }
+        HeaderAction(if (darkMode) Icons.Outlined.LightMode else Icons.Outlined.DarkMode, "Toggle theme", onTheme)
+        HeaderAction(Icons.Outlined.Refresh, "Check updates", onUpdate)
+        HeaderAction(Icons.Outlined.Settings, "Settings", onSettings)
+        HeaderAction(Icons.Outlined.Apps, "Applications", onApps)
     }
 }
 
@@ -466,75 +652,125 @@ private fun MetricCard(label: String, value: String, modifier: Modifier = Modifi
 
 @Composable
 private fun HudButton(label: String, modifier: Modifier = Modifier, active: Boolean = false, danger: Boolean = false, onClick: () -> Unit) {
-    val color = if (danger) Color(0xFFFF5478) else CYAN
-    Box(modifier.clip(RoundedCornerShape(5.dp)).background(if (active) Color(0xFF063A46) else PANEL)
-        .border(1.dp, if (active) GREEN else color.copy(alpha = .55f), RoundedCornerShape(5.dp))
-        .clickable { onClick() }.padding(vertical = 13.dp), contentAlignment = Alignment.Center) {
-        Text(label, color = if (active) GREEN else color, fontSize = 10.sp, letterSpacing = 1.sp, fontFamily = FontFamily.Monospace)
+    val color = if (danger) Color(0xFFFF6688) else CYAN
+    Row(modifier.clip(RoundedCornerShape(12.dp)).background(if (active) Color(0xFF073541) else PANEL)
+        .border(1.dp, if (active) GREEN else color.copy(alpha = .55f), RoundedCornerShape(12.dp))
+        .clickable { onClick() }.padding(horizontal = 12.dp, vertical = 15.dp),
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        Icon(if (danger) Icons.Outlined.StopCircle else Icons.Outlined.Mic,
+            contentDescription = label, tint = if (active) GREEN else color, modifier = Modifier.size(17.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(label, color = if (active) GREEN else color, fontSize = 10.sp, letterSpacing = .8.sp, fontFamily = FontFamily.Monospace)
     }
 }
 
 @Composable
 private fun ArcReactor(modifier: Modifier, active: Boolean) {
-    val transition = rememberInfiniteTransition(label = "reactor")
-    val rotation by transition.animateFloat(0f, 360f, infiniteRepeatable(tween(18000, easing = FastOutSlowInEasing), RepeatMode.Restart), label = "rotation")
-    val pulse by transition.animateFloat(.92f, 1.05f, infiniteRepeatable(tween(1200), RepeatMode.Reverse), label = "pulse")
-    Canvas(modifier) {
-        val cx = size.width / 2; val cy = size.height / 2
-        val r = minOf(size.width, size.height) * .39f
-        drawCircle(Brush.radialGradient(listOf(Color(0x5530EFFF), Color.Transparent), center = Offset(cx, cy), radius = r * 1.65f), r * 1.65f, Offset(cx, cy))
-        drawCircle(Color(0xFF0A1B2A), r * .99f, Offset(cx, cy), style = Stroke(r * .12f))
-        drawCircle(Color(0xFF54798C), r * .92f, Offset(cx, cy), style = Stroke(r * .018f))
-        drawCircle(Color(0xFF8AEFFF), r * .81f, Offset(cx, cy), style = Stroke(r * .022f))
-        rotate(rotation, Offset(cx, cy)) {
-            for (i in 0 until 8) {
-                rotate(i * 45f, Offset(cx, cy)) {
-                    val y = cy - r * .86f
-                    drawRoundRect(Brush.linearGradient(listOf(Color(0xFFFFB078), Color(0xFF642D22), Color(0xFFFF8A4A))),
-                        Offset(cx - r * .075f, y - r * .115f), Size(r * .15f, r * .23f), cornerRadius = androidx.compose.ui.geometry.CornerRadius(r * .025f))
-                    for (k in 0 until 5) {
-                        val yy = y - r * .08f + k * r * .04f
-                        drawLine(Color(0xFFFFC08A), Offset(cx - r * .052f, yy), Offset(cx + r * .052f, yy), strokeWidth = r * .012f)
-                    }
+    val transition = rememberInfiniteTransition(label = "reactorIcon")
+    val glow by transition.animateFloat(
+        .72f, 1f,
+        infiniteRepeatable(tween(1700, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "reactorGlow"
+    )
+    val rotation by transition.animateFloat(
+        0f, 360f,
+        infiniteRepeatable(tween(if (active) 2200 else 7200, easing = LinearEasing)),
+        label = "reactorRotation"
+    )
+    val coreScale by transition.animateFloat(0.96f, 1.035f,
+        infiniteRepeatable(tween(if (active) 650 else 1500, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "reactorCorePulse")
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val radius = minOf(size.width, size.height) * .47f
+            val center = Offset(size.width / 2f, size.height / 2f)
+            drawCircle(
+                Brush.radialGradient(
+                    listOf(
+                        Color(0xFF00CFFF).copy(alpha = .20f * glow),
+                        Color(0xFF0879D5).copy(alpha = .12f * glow),
+                        Color.Transparent
+                    ),
+                    center = center,
+                    radius = radius
+                ),
+                radius,
+                center
+            )
+            drawCircle(
+                Color(0xFF28DFFF).copy(alpha = .16f * glow),
+                radius * .88f,
+                center,
+                style = Stroke(radius * .018f)
+            )
+            val ringRadius = radius * .79f
+            drawArc(
+                color = CYAN2.copy(alpha = .82f * glow),
+                startAngle = rotation,
+                sweepAngle = 76f,
+                useCenter = false,
+                topLeft = Offset(center.x - ringRadius, center.y - ringRadius),
+                size = Size(ringRadius * 2f, ringRadius * 2f),
+                style = Stroke(width = (size.minDimension * .012f).coerceAtLeast(2.dp.toPx()), cap = StrokeCap.Round)
+            )
+            drawArc(
+                color = Color(0xFF168BFF).copy(alpha = .72f * glow),
+                startAngle = -rotation * 1.35f,
+                sweepAngle = 42f,
+                useCenter = false,
+                topLeft = Offset(center.x - ringRadius * .91f, center.y - ringRadius * .91f),
+                size = Size(ringRadius * 1.82f, ringRadius * 1.82f),
+                style = Stroke(width = (size.minDimension * .008f).coerceAtLeast(1.5.dp.toPx()), cap = StrokeCap.Round)
+            )
+        }
+        // Reuse the exact launcher artwork so the in-app reactor and app icon cannot drift apart.
+        Box(
+            Modifier.fillMaxHeight().aspectRatio(1f)
+                .clip(RoundedCornerShape(22.dp))
+                .background(Color(0xFF050B18)),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.ic_launcher_foreground),
+                contentDescription = "MARK LVII Arc Reactor",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize().graphicsLayer {
+                    scaleX = coreScale
+                    scaleY = coreScale
+                    alpha = 0.92f + (glow * 0.08f)
                 }
-            }
-        }
-        rotate(-rotation * .22f, Offset(cx, cy)) {
-            for (i in 0 until 8) {
-                rotate(i * 45f + 22.5f, Offset(cx, cy)) {
-                    val y = cy - r * .86f
-                    drawRoundRect(Brush.linearGradient(listOf(Color(0xFFBFFFFF), Color(0xFF12BFEA), Color(0xFF06486D))),
-                        Offset(cx - r * .065f, y - r * .13f), Size(r * .13f, r * .26f), cornerRadius = androidx.compose.ui.geometry.CornerRadius(r * .02f))
-                    drawRoundRect(Color(0xFF9DF8FF), Offset(cx - r * .065f, y - r * .13f), Size(r * .13f, r * .26f),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(r * .02f), style = Stroke(r * .009f))
-                }
-            }
-        }
-        drawCircle(Color(0xFF0A1B28), r * .68f, Offset(cx, cy), style = Stroke(r * .075f))
-        drawCircle(Color(0xFF8CF5FF), r * .62f, Offset(cx, cy), style = Stroke(r * .018f))
-        for (i in 0 until 32) {
-            val a = Math.toRadians(i * 11.25)
-            val inner = r * .61f; val outer = r * .68f
-            drawLine(Color(0xFF9CF8FF).copy(alpha = if (i % 2 == 0) .95f else .35f),
-                Offset(cx + kotlin.math.cos(a).toFloat() * inner, cy + kotlin.math.sin(a).toFloat() * inner),
-                Offset(cx + kotlin.math.cos(a).toFloat() * outer, cy + kotlin.math.sin(a).toFloat() * outer), strokeWidth = r * .012f)
-        }
-        val core = r * .34f * if (active) pulse * 1.08f else pulse
-        drawCircle(Brush.radialGradient(listOf(Color.White, Color(0xFFBFFFFF), Color(0xFF16DFFF), Color.Transparent), Offset(cx, cy), core * 1.9f), core * 1.9f, Offset(cx, cy))
-        drawCircle(Brush.radialGradient(listOf(Color.White, Color(0xFFBDFBFF), Color(0xFF0788B8)), Offset(cx - core * .2f, cy - core * .2f), core), core, Offset(cx, cy))
-        drawCircle(Color(0xFFBFFFFF), core * .7f, Offset(cx, cy), style = Stroke(r * .014f))
-        // Fine honeycomb-like core grid.
-        for (row in -4..4) for (col in -4..4) {
-            val x = cx + col * core * .19f + (row % 2) * core * .095f
-            val y = cy + row * core * .17f
-            if (kotlin.math.hypot((x-cx).toDouble(), (y-cy).toDouble()) < core * .58) {
-                drawCircle(Color(0xFF08799D).copy(alpha = .32f), core * .018f, Offset(x,y))
-            }
+            )
         }
     }
 }
 
 data class DeviceStatus(val cpu: Float?, val memory: Float?, val battery: Int?)
+
+private object AppCpuSampler {
+    private var previousTotal: Long? = null
+    private var previousIdle: Long? = null
+
+    @Synchronized
+    fun samplePercent(): Float? {
+        val fields = File("/proc/stat").bufferedReader().use { it.readLine() }
+            .trim().split(Regex("\\s+"))
+        if (fields.firstOrNull() != "cpu" || fields.size < 5) return null
+        val values = fields.drop(1).mapNotNull { it.toLongOrNull() }
+        if (values.size < 4) return null
+        val total = values.sum()
+        val idle = values[3] + (values.getOrNull(4) ?: 0L)
+        val oldTotal = previousTotal
+        val oldIdle = previousIdle
+        previousTotal = total
+        previousIdle = idle
+        if (oldTotal == null || oldIdle == null) return null
+        val totalDelta = total - oldTotal
+        val idleDelta = idle - oldIdle
+        if (totalDelta <= 0L) return null
+        return (((totalDelta - idleDelta).toFloat() / totalDelta) * 100f).coerceIn(0f, 100f)
+    }
+}
+
 private fun readDeviceStatus(context: Context): DeviceStatus {
     val memory = try {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
@@ -547,22 +783,9 @@ private fun readDeviceStatus(context: Context): DeviceStatus {
         val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
         if (level >= 0 && scale > 0) (level * 100 / scale) else null
     } catch (_: Exception) { null }
-    val cpu = try {
-        val first = readCpuTicks()
-        Thread.sleep(80)
-        val second = readCpuTicks()
-        if (first != null && second != null) {
-            val total = second.first - first.first; val idle = second.second - first.second
-            if (total > 0) (100f * (1f - idle.toFloat() / total)).coerceIn(0f,100f) else null
-        } else null
-    } catch (_: Exception) { null }
+    val cpu = try { AppCpuSampler.samplePercent() } catch (_: Exception) { null }
     return DeviceStatus(cpu, memory, battery)
 }
-private fun readCpuTicks(): Pair<Long,Long>? = try {
-    val fields = File("/proc/stat").readLines().first().trim().split(Regex("\\s+")).drop(1).map { it.toLong() }
-    val idle = fields[3] + (fields.getOrNull(4) ?: 0L)
-    Pair(fields.sum(), idle)
-} catch (_: Exception) { null }
 
 private fun getLaunchableApps(context: Context): List<InstalledApp> {
     val pm = context.packageManager
@@ -586,6 +809,53 @@ private fun launchApp(context: Context, app: InstalledApp): Boolean {
 private fun runNativeCommand(context: Context, raw: String): String? {
     val text = raw.trim()
     val lower = text.lowercase()
+    fun openSettings(action: String, fallback: String = Settings.ACTION_SETTINGS): String =
+        try {
+            context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            "Opening the requested Android settings panel."
+        } catch (_: Exception) {
+            try {
+                context.startActivity(Intent(fallback).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                "Opening Android Settings."
+            } catch (_: Exception) { "This settings panel is not available on this device." }
+        }
+    fun batteryReport(): String {
+        val intent = context.registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+        val pct = if (level >= 0 && scale > 0) (level * 100 / scale) else -1
+        val plugged = intent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+        val state = if (plugged != 0) "charging" else "not charging"
+        return if (pct >= 0) "Battery is at $pct percent and is $state." else "Battery information is unavailable."
+    }
+    fun networkReport(): String {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val network = cm.activeNetwork ?: return "The device is currently offline."
+        val caps = cm.getNetworkCapabilities(network) ?: return "The device is currently offline."
+        val kind = when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobile data"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+            else -> "an active network"
+        }
+        return "Internet connection is active through $kind."
+    }
+    val now = Date()
+    if (listOf("what time", "time is it", "current time", "soat", "vaqt nechi", "soat nechchi", "soat nechi").any { lower.contains(it) }) {
+        return "The current time is " + SimpleDateFormat("HH:mm", Locale.getDefault()).format(now) + "."
+    }
+    if (listOf("what date", "today's date", "date today", "bugun sana", "bugungi sana", "sana nima").any { lower.contains(it) }) {
+        return "Today is " + SimpleDateFormat("EEEE, d MMMM yyyy", Locale.getDefault()).format(now) + "."
+    }
+    if (listOf("battery", "batareya", "zaryad", "charge level").any { lower.contains(it) }) return batteryReport()
+    if (listOf("internet", "network", "wi-fi status", "wifi status", "internet ishlayaptimi", "internet bormi", "tarmoq holati").any { lower.contains(it) }) return networkReport()
+    if (listOf("turn on wi-fi", "enable wi-fi", "wifi yoq", "wi-fi yoq", "wi-fi ni yoq", "wifi ni yoq", "internetni yoq").any { lower.contains(it) }) {
+        return openSettings(if (Build.VERSION.SDK_INT >= 29) Settings.Panel.ACTION_WIFI else Settings.ACTION_WIFI_SETTINGS, Settings.ACTION_WIFI_SETTINGS)
+    }
+    if (listOf("turn off wi-fi", "disable wi-fi", "wifi o'chir", "wifi ni o'chir", "wi-fi ni o'chir").any { lower.contains(it) }) {
+        return openSettings(Settings.ACTION_WIFI_SETTINGS)
+    }
+    if (listOf("bluetooth", "bluetooth sozlama").any { lower.contains(it) }) return openSettings(Settings.ACTION_BLUETOOTH_SETTINGS)
     fun open(uri: String): String? = try {
         context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         "Opening requested service."
@@ -646,17 +916,63 @@ private suspend fun sendToGemini(
             .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemText))))
             .put("contents", contents)
             .put("generationConfig", JSONObject().put("maxOutputTokens", 1200))
-        val request = Request.Builder()
-            .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=$key")
-            .post(body.toString().toRequestBody("application/json".toMediaType()))
-            .build()
         val response = withContext(Dispatchers.IO) {
-            OkHttpClient.Builder().callTimeout(45, TimeUnit.SECONDS).build().newCall(request).execute().use { res ->
-                val text = res.body?.string().orEmpty()
-                if (!res.isSuccessful) throw IllegalStateException("Gemini HTTP ${res.code}: ${text.take(350)}")
-                val json = JSONObject(text)
-                json.getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text")
+            val client = OkHttpClient.Builder()
+                .connectTimeout(25, TimeUnit.SECONDS)
+                .readTimeout(90, TimeUnit.SECONDS)
+                .writeTimeout(30, TimeUnit.SECONDS)
+                .callTimeout(120, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
+                .build()
+            val modelFallbacks = listOf("gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash")
+            var resultText: String? = null
+            var lastError: String? = null
+            for (model in modelFallbacks) {
+                var shouldFallback = false
+                for (attempt in 0..1) {
+                    try {
+                        val request = Request.Builder()
+                            .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$key")
+                            .post(body.toString().toRequestBody("application/json".toMediaType()))
+                            .build()
+                        val outcome = client.newCall(request).execute().use { res ->
+                            val responseBody = res.body?.string().orEmpty()
+                            if (res.isSuccessful) {
+                                val json = JSONObject(responseBody)
+                                Result.success(json.getJSONArray("candidates").getJSONObject(0)
+                                    .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text"))
+                            } else {
+                                val friendly = when (res.code) {
+                                    429 -> "Gemini is busy (HTTP 429). Trying an alternate model."
+                                    500, 502, 503, 504 -> "Gemini is temporarily unavailable (HTTP ${res.code}). Trying an alternate model."
+                                    400 -> "Gemini rejected the request (HTTP 400). Check the request format."
+                                    401, 403 -> "Gemini did not authorize this request. Check the API key and its permissions."
+                                    else -> "Gemini request failed (HTTP ${res.code})."
+                                }
+                                Result.failure<String>(IllegalStateException(friendly))
+                            }
+                        }
+                        if (outcome.isSuccess) {
+                            resultText = outcome.getOrNull()
+                            break
+                        }
+                        lastError = outcome.exceptionOrNull()?.message
+                        shouldFallback = lastError?.contains("alternate model") == true
+                        if (!shouldFallback || attempt == 1) break
+                    } catch (e: java.io.IOException) {
+                        lastError = if (e is java.net.SocketTimeoutException)
+                            "Gemini connection timed out. Check your internet connection and try again."
+                        else "Network connection failed: ${e.localizedMessage ?: "I/O error"}"
+                        shouldFallback = true
+                        if (attempt == 1) break
+                    }
+                    kotlinx.coroutines.delay(900L * (attempt + 1))
+                }
+                if (resultText != null) break
+                if (!shouldFallback) break
+                kotlinx.coroutines.delay(350L)
             }
+            resultText ?: throw IllegalStateException(lastError ?: "Gemini returned an empty response.")
         }
         onAnswer(response.trim())
     } catch (e: Exception) {
@@ -664,9 +980,30 @@ private suspend fun sendToGemini(
     } finally { setBusy(false) }
 }
 
+private suspend fun validateProviderKeys(geminiKey: String, elevenLabsKey: String): String? {
+    if (geminiKey.isBlank() || elevenLabsKey.isBlank()) return "Both API keys are required."
+    return withContext(Dispatchers.IO) {
+        val client = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).callTimeout(25, TimeUnit.SECONDS).build()
+        try {
+            val gemini = Request.Builder().url("https://generativelanguage.googleapis.com/v1beta/models").header("x-goog-api-key", geminiKey).get().build()
+            client.newCall(gemini).execute().use { response ->
+                if (!response.isSuccessful) return@withContext "Google AI Studio key verification failed (HTTP " + response.code + "). Check the key and its API access."
+            }
+            val eleven = Request.Builder().url("https://api.elevenlabs.io/v1/user").header("xi-api-key", elevenLabsKey).get().build()
+            client.newCall(eleven).execute().use { response ->
+                if (!response.isSuccessful) return@withContext "ElevenLabs key verification failed (HTTP " + response.code + "). Check the key and its permissions."
+            }
+            null
+        } catch (_: java.net.UnknownHostException) { "No internet connection. Connect and verify both API keys." }
+          catch (_: java.net.SocketTimeoutException) { "API verification timed out. Try again." }
+          catch (e: Exception) { "Could not verify API keys: " + (e.localizedMessage ?: "network error") }
+    }
+}
+
 private class ApiKeyStore(context: Context) {
     private val prefs = context.getSharedPreferences("mark_lvii_secure", Context.MODE_PRIVATE)
     private val alias = "mark_lvii_gemini_aes"
+    private val elevenAlias = "mark_lvii_elevenlabs_aes"
     private fun key(): SecretKey {
         val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey(alias, null) as? SecretKey)?.let { return it }
@@ -675,19 +1012,42 @@ private class ApiKeyStore(context: Context) {
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
         return generator.generateKey()
     }
-    fun save(value: String) {
-        if (value.isBlank()) { prefs.edit().remove("cipher").remove("iv").apply(); return }
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key())
-        val encrypted = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
-        prefs.edit().putString("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
-            .putString("cipher", Base64.encodeToString(encrypted, Base64.NO_WRAP)).apply()
+    private fun keyFor(keyAlias: String): SecretKey {
+        val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(keyAlias, null) as? SecretKey)?.let { return it }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(KeyGenParameterSpec.Builder(keyAlias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
+        return generator.generateKey()
     }
-    fun read(): String = try {
-        val iv = Base64.decode(prefs.getString("iv", null), Base64.NO_WRAP)
-        val data = Base64.decode(prefs.getString("cipher", null), Base64.NO_WRAP)
+    private fun saveValue(value: String, prefix: String, keyAlias: String) {
+        if (value.isBlank()) { prefs.edit().remove("${prefix}_cipher").remove("${prefix}_iv").apply(); return }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
+        cipher.init(Cipher.ENCRYPT_MODE, keyFor(keyAlias))
+        val encrypted = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+        prefs.edit().putString("${prefix}_iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+            .putString("${prefix}_cipher", Base64.encodeToString(encrypted, Base64.NO_WRAP)).apply()
+    }
+    private fun readValue(prefix: String, keyAlias: String): String = try {
+        val iv = Base64.decode(prefs.getString("${prefix}_iv", null), Base64.NO_WRAP)
+        val data = Base64.decode(prefs.getString("${prefix}_cipher", null), Base64.NO_WRAP)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, keyFor(keyAlias), GCMParameterSpec(128, iv))
         String(cipher.doFinal(data), Charsets.UTF_8)
     } catch (_: Exception) { "" }
+    fun save(value: String) = saveValue(value, "gemini", alias)
+    fun read(): String {
+        val current = readValue("gemini", alias)
+        if (current.isNotBlank()) return current
+        // Migrate the original v1.2.0 preview storage format without losing an existing Gemini key.
+        return try {
+            val iv = Base64.decode(prefs.getString("iv", null), Base64.NO_WRAP)
+            val data = Base64.decode(prefs.getString("cipher", null), Base64.NO_WRAP)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, keyFor(alias), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(data), Charsets.UTF_8).also { save(it) }
+        } catch (_: Exception) { "" }
+    }
+    fun saveElevenLabs(value: String) = saveValue(value, "elevenlabs", elevenAlias)
+    fun readElevenLabs(): String = readValue("elevenlabs", elevenAlias)
 }
